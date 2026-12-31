@@ -2,11 +2,21 @@
 for (const key of Object.keys(window.sessionStorage)) {
   if (/^(?:[^:]+:)?watchpaper-summary-key(?:-openai|-anthropic)?$/.test(key)) window.sessionStorage.removeItem(key);
 }
+const logoutKey = 'vidreader-logout';
+window.localStorage.removeItem(logoutKey);
 
 const { space } = await import('/__spacefast/client.js');
+const { generateWithKey } = await import('/reader-ai.js');
+function principal(session) {
+  if (session.state === 'anonymous') return null;
+  if (session.state === 'authenticated' && session.principal) return session.principal;
+  throw new Error('Could not verify your Spacefast account.');
+}
 const session = await space.access.getSession();
-const signedIn = session.state === 'authenticated' && Boolean(session.principal);
-const account = signedIn ? encodeURIComponent(session.principal) : 'guest';
+const owner = principal(session);
+const signedIn = owner !== null;
+const account = signedIn ? encodeURIComponent(owner) : 'guest';
+const lifetime = new AbortController();
 const accountLink = document.querySelector('#account-link');
 if (signedIn) {
   document.querySelector('#account-name').textContent = session.displayName || 'Spacefast';
@@ -15,18 +25,19 @@ if (signedIn) {
 }
 const scoped = storage => ({
   getItem: key => storage.getItem(account + ':' + key),
-  setItem: (key, value) => storage.setItem(account + ':' + key, value),
-  removeItem: key => storage.removeItem(account + ':' + key),
+  setItem: (key, value) => { if (!lifetime.signal.aborted) storage.setItem(account + ':' + key, value); },
+  removeItem: key => { if (!lifetime.signal.aborted) storage.removeItem(account + ':' + key); },
 });
 const sessionStorage = scoped(window.sessionStorage);
 const localStorage = signedIn ? scoped(window.localStorage) : sessionStorage;
 const apiKeys = new Map();
 const keyStorage = {
   getItem: key => apiKeys.get(key) ?? null,
-  setItem: (key, value) => apiKeys.set(key, value),
+  setItem: (key, value) => { if (!lifetime.signal.aborted) apiKeys.set(key, value); },
 };
 const keyInput = document.querySelector('#summary-key');
-document.querySelector('#summary-dialog').addEventListener('close', () => { keyInput.value = ''; });
+const settings = document.querySelector('#summary-dialog');
+settings.addEventListener('close', () => { keyInput.value = ''; });
 
 function clearKeys() {
   apiKeys.clear();
@@ -37,15 +48,46 @@ window.addEventListener('pagehide', clearKeys);
 function clearSession() {
   clearKeys();
   sessionStorage.removeItem('vidreader-last-transcript');
+  lifetime.abort();
+  settings.close();
+  document.body.hidden = true;
 }
+
+let focusCount = 0;
+async function checkSession() {
+  if (lifetime.signal.aborted) return false;
+  const focus = focusCount;
+  try {
+    const current = principal(await space.access.getSession());
+    if (current === owner) return focus === focusCount && !lifetime.signal.aborted;
+  } catch {
+    // The SDK rejects pending checks when focus starts a fresh one.
+    if (focus !== focusCount) return false;
+  }
+  if (!lifetime.signal.aborted) {
+    clearSession();
+    location.reload();
+  }
+  return false;
+}
+window.addEventListener('focus', () => { focusCount++; checkSession(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkSession(); });
+
+async function generate(request) {
+  if (!await checkSession() || request.apiKey !== keyStorage.getItem(`watchpaper-summary-key-${request.provider}`)) {
+    throw new Error('Your session or API key changed. Try again.');
+  }
+  return generateWithKey({ ...request, signal: AbortSignal.any([lifetime.signal, request.signal]) });
+}
+
 accountLink.addEventListener('click', () => {
   clearSession();
   if (!signedIn) return;
-  window.localStorage.setItem('vidreader-logout', account + '/' + Date.now());
-  document.body.hidden = true;
+  window.localStorage.setItem(logoutKey, account + '/' + Date.now());
+  window.localStorage.removeItem(logoutKey);
 });
 window.addEventListener('storage', event => {
-  if (event.key === 'vidreader-logout' && event.newValue?.startsWith(account + '/')) {
+  if (signedIn && event.key === logoutKey && event.newValue?.startsWith(account + '/')) {
     clearSession();
     location.replace('/');
   }

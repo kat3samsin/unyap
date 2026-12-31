@@ -1,0 +1,123 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
+import { cleanTranscript } from '../reader-ai.mjs';
+import { Player } from '../hosted/player.js';
+
+execFileSync(process.execPath, ['hosted/build.mjs'], { cwd: new URL('../', import.meta.url) });
+const built = name => readFile(new URL('../dist/hosted/' + name, import.meta.url), 'utf8');
+const bootstrap = (await built('bootstrap.js'))
+  .replace("await import('/__spacefast/client.js')", 'sdk')
+  .replace("await import('/reader-ai.js')", 'ai')
+  .replace("await import('/app.js?v=session-check')", 'app');
+const owner = { state: 'authenticated', principal: 'account:one' };
+const guest = { state: 'anonymous' };
+const key = 'watchpaper-summary-key-openai';
+const request = { provider: 'openai', apiKey: 'synthetic', signal: AbortSignal.timeout(5000) };
+
+async function reader(initial = owner) {
+  const listeners = {};
+  const addEventListener = (name, callback) => { listeners[name] = callback; };
+  const storage = () => ({
+    getItem(name) { return this[name] ?? null; },
+    setItem(name, value) { this[name] = value; },
+    removeItem(name) { delete this[name]; },
+  });
+  const window = { addEventListener, localStorage: storage(), sessionStorage: storage() };
+  window.localStorage['vidreader-logout'] = 'old-account/1';
+  const input = { value: '' };
+  const document = {
+    addEventListener, body: {}, documentElement: { dataset: {}, style: { setProperty() {} } },
+    querySelector: id => id === '#summary-key' ? input : { addEventListener, close() {} },
+  };
+  const tab = { window, document, listeners, input, session: initial, calls: [], reloads: 0 };
+  await vm.runInNewContext(bootstrap, {
+    window, document, AbortController, AbortSignal, matchMedia: () => ({ matches: false }),
+    location: { reload() { tab.reloads++; }, replace(url) { tab.destination = url; } },
+    sdk: { space: { access: { getSession: () => tab.session } } },
+    ai: { generateWithKey(args) { tab.calls.push(args); tab.session = guest; return 'malformed response'; } },
+    app: { start(queue, keys, transcript, check, generate) { Object.assign(tab, { queue, keys, generate }); } },
+  });
+  tab.keys.setItem(key, request.apiKey);
+  return tab;
+}
+
+test('focus and visibility detect account changes in either direction and preserve the queue', async () => {
+  for (const [from, to, event] of [[owner, guest, 'focus'], [guest, owner, 'visibilitychange'], [owner, { ...owner, principal: 'account:two' }, 'focus']]) {
+    const tab = await reader(from);
+    tab.input.value = request.apiKey;
+    tab.queue.setItem('queue', 'saved');
+    tab.session = to;
+    tab.listeners[event]();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(tab.reloads, 1);
+    assert.equal(tab.input.value, '');
+    assert.equal(tab.keys.getItem(key), null);
+    tab.queue.setItem('queue', 'late write');
+    assert.equal(tab.queue.getItem('queue'), 'saved');
+  }
+});
+
+test('cleanup rechecks the owner before retrying and blocks failed session checks', async () => {
+  const tab = await reader();
+  const lines = [{ id: 0, content: 'Sample transcript.' }];
+  await assert.rejects(cleanTranscript({ ...request, lines }, request.signal, tab.generate), /session or API key changed/);
+  assert.equal(tab.calls.length, 1);
+  assert.equal(tab.calls[0].signal.aborted, true);
+  const unavailable = await reader();
+  unavailable.session = Promise.reject(new Error('offline'));
+  await assert.rejects(unavailable.generate(request), /session or API key changed/);
+  assert.equal(unavailable.calls.length, 0);
+});
+
+test('logout blocks pending requests, removes the marker and signs out only matching tabs', async () => {
+  const tab = await reader();
+  assert.equal(tab.window.localStorage.getItem('vidreader-logout'), null);
+  const pending = Promise.withResolvers();
+  tab.session = pending.promise;
+  const action = tab.generate(request);
+  tab.listeners.click();
+  pending.resolve(owner);
+  await assert.rejects(action, /session or API key changed/);
+  assert.equal(tab.calls.length, 0);
+  assert.equal(tab.window.localStorage.getItem('vidreader-logout'), null);
+  const other = await reader();
+  other.listeners.storage({ key: 'vidreader-logout', newValue: 'account%3Atwo/1' });
+  assert.equal(other.keys.getItem(key), request.apiKey);
+  other.listeners.storage({ key: 'vidreader-logout', newValue: 'account%3Aone/1' });
+  assert.equal(other.keys.getItem(key), null);
+  assert.equal(other.destination, '/');
+});
+
+test('hosted pages allow only same-origin scripts and both AI actions use the session guard', async () => {
+  const { default: handler } = await import('../dist/hosted/handler.mjs');
+  const response = await handler.fetch(new Request('https://example.org/reader/'));
+  assert.match(response.headers.get('content-security-policy'), /script-src 'self';/);
+  const landing = await built('index.html');
+  assert.match(landing.slice(0, landing.indexOf('<link')), /Content-Security-Policy.*script-src 'self';/);
+  const app = await built('app.js');
+  assert.doesNotMatch(app, /iframe_api/);
+  assert.match(app, /await summarize\([^;]*, generate\)/);
+  assert.match(app, /await cleanTranscript\([^;]*, generate\)/);
+});
+
+test('only the active YouTube frame can report a valid playback position', t => {
+  const origin = 'https://www.youtube-nocookie.com';
+  const source = { postMessage(data, target) { assert.equal(target, origin); } };
+  const window = new EventTarget();
+  globalThis.window = window;
+  const player = new Player({ contentWindow: source }, { events: {} });
+  t.after(() => { player.destroy(); delete globalThis.window; });
+  function position(currentTime, overrides) {
+    const data = JSON.stringify({ channel: 'widget', id: 1, event: 'infoDelivery', info: { currentTime } });
+    window.dispatchEvent(Object.assign(new Event('message'), { origin, source, data, ...overrides }));
+  }
+  position(12.5);
+  position(30, { source: {} });
+  position(40, { origin: 'https://example.org' });
+  position(-1);
+  position('50');
+  assert.equal(player.getCurrentTime(), 12.5);
+});

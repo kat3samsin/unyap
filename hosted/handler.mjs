@@ -47,7 +47,7 @@ export default {
     if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405);
     if (reader) return new Response(html, {
       headers: { ...headers, 'content-type': 'text/html; charset=utf-8', 'referrer-policy': 'strict-origin-when-cross-origin',
-        'content-security-policy': "default-src 'self'; script-src 'self' https://www.youtube.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://i.ytimg.com; connect-src 'self' wss://cast.spacefast.com https://api.openai.com https://api.anthropic.com; frame-src https://access.spacefast.com https://www.youtube.com https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" },
+        'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://i.ytimg.com; connect-src 'self' wss://cast.spacefast.com https://api.openai.com https://api.anthropic.com; frame-src https://access.spacefast.com https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" },
     });
     try {
       const source = searchParams.get('source') || '';
