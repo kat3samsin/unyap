@@ -4,6 +4,8 @@ A personal, caption-first video reader. Paste a public YouTube link to read its 
 
 ![VidReader showing the reading queue, AI distillation controls, and YouTube video player.](docs/vidreader.png)
 
+Video size is remembered in this browser, and playback position is saved separately for each video. Reopening a video restores its last position without autoplaying; finishing it clears that position.
+
 ## Run locally
 
 Install Node.js 24.21.0 or a newer Node.js 24 release, a current Python 3.11 or newer patch release, and a Python virtual environment. The server refuses unsupported Node versions:

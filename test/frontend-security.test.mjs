@@ -194,6 +194,48 @@ test('escapes ChatGPT model labels and selects an available model instead of a s
   assert.ok(!node('#summary-model').innerHTML.includes('value="custom"'));
 });
 
+test('switching reading modes updates the tabs and text without rebuilding the video player', () => {
+  const modes = ['distill', 'focus', 'raw'];
+  const tabs = modes.map(mode => ({
+    dataset: { mode }, classList: new Set(), attributes: new Map(), tabIndex: -1,
+    setAttribute(name, value) { this.attributes.set(name, value); },
+    focus(options) { focused = mode; assert.equal(options.preventScroll, true); },
+  }));
+  tabs.forEach(tab => { tab.classList.toggle = (name, active) => active ? tab.classList.add(name) : tab.classList.delete(name); });
+  const content = { setAttribute(name, value) { assert.equal(name, 'aria-labelledby'); labelledBy = value; } };
+  const stored = new Map();
+  const rendered = [];
+  let focused;
+  let labelledBy;
+  const context = vm.createContext({
+    readerMode: 'distill',
+    reader: {
+      scrollTop: 100,
+      querySelectorAll: () => tabs,
+      querySelector: selector => selector === '#reader-mode-content' ? content : tabs.find(tab => selector === `#mode-${tab.dataset.mode}`),
+    },
+    localStorage: { setItem: (key, value) => stored.set(key, value) },
+    refreshReader() { assert.fail('Switching modes must not rebuild the reader and its iframe'); },
+    renderModeContent() { rendered.push(context.readerMode); context.reader.scrollTop = 0; },
+  });
+  vm.runInContext(app.slice(app.indexOf('function setReaderMode('), app.indexOf('function toggleVideoSize()')), context);
+
+  for (const mode of ['focus', 'raw', 'distill']) {
+    context.setReaderMode(mode);
+    assert.equal(focused, mode);
+    assert.equal(labelledBy, `mode-${mode}`);
+    assert.equal(stored.get('watchpaper-reader-mode'), mode);
+    assert.equal(context.reader.scrollTop, 100);
+    for (const tab of tabs) {
+      const active = tab.dataset.mode === mode;
+      assert.equal(tab.classList.has('is-active'), active);
+      assert.equal(tab.attributes.get('aria-selected'), String(active));
+      assert.equal(tab.tabIndex, active ? 0 : -1);
+    }
+  }
+  assert.deepEqual(rendered, ['focus', 'raw', 'distill']);
+});
+
 test('timestamp clicks seek and play the existing iframe without rebuilding it', async () => {
   const frame = { isConnected: true };
   const calls = [];
@@ -210,6 +252,7 @@ test('timestamp clicks seek and play the existing iframe without rebuilding it',
     videoOpen: true, videoStart: 0, videoSeekRequest: 0,
     dockedPlayer: undefined, dockedFrame: undefined, dockedPlayerReady: undefined,
     selected: { id: 'abcdefghijk' }, setTimeout, clearTimeout,
+    lastVideoPosition: () => 0,
     refreshReader() { assert.fail('Seeking an open video must not rebuild its iframe'); },
   });
   vm.runInContext(app.slice(app.indexOf('function youtubeAPI()'), app.indexOf('function renderModeContent()')), context);
@@ -265,6 +308,7 @@ test('remembers video size across selections, hiding the player, and reloads', (
     videoControlIcon: () => '',
     state: () => new Set(), saveState() {}, render() {}, renderReader() {},
     resetFocusCleanupState() {}, loadTranscript() {}, refreshReader() {},
+    lastVideoPosition: () => 0,
   });
   const initial = app.slice(0, app.indexOf('const list ='));
   vm.runInContext(initial, scope);
@@ -375,4 +419,85 @@ test('table cells handle escaped pipes and missing values without rendering untr
   assert.match(html, /<td class="table-align-left"><\/td>/);
   assert.doesNotMatch(formatDistillation('A | B\nordinary | prose'), /<table>/);
   assert.doesNotMatch(formatDistillation('```\nA | B\n--- | ---\n```'), /<table>/);
+});
+
+test('saves precise playback time per video and restores it without autoplay', async () => {
+  const videoId = 'abcdefghijk';
+  const stored = new Map([[`watchpaper-video-position:${videoId}`, '99.75']]);
+  const frame = { isConnected: true };
+  let events, tick, time = 99.75, playerState = 2;
+  const seeks = [];
+  const scope = vm.createContext({
+    selected: { id: videoId }, videoStart: 99.75,
+    dockedFrame: undefined, dockedPlayer: undefined, dockedPlayerReady: undefined,
+    dockedVideoId: undefined, dockedPlayerLoaded: false, playbackTimer: undefined,
+    localStorage: {
+      getItem: key => stored.get(key) ?? null,
+      setItem: (key, value) => stored.set(key, value),
+      removeItem: key => stored.delete(key),
+    },
+    window: { YT: { Player: function (target, options) {
+      events = options.events;
+      this.seekTo = seconds => seeks.push(seconds);
+      this.playVideo = () => assert.fail('Restoring a position must not autoplay');
+      this.getCurrentTime = () => time;
+      this.getPlayerState = () => playerState;
+      queueMicrotask(() => events.onReady({ target: this }));
+    } } },
+    setTimeout, clearTimeout,
+    setInterval: callback => { tick = callback; return 1; },
+    clearInterval() {},
+  });
+  vm.runInContext(app.slice(app.indexOf('function lastVideoPosition('), app.indexOf('function renderReader()')), scope);
+  vm.runInContext(app.slice(app.indexOf('function youtubeAPI()'), app.indexOf('async function seekDockedVideo(')), scope);
+  await scope.readyVideoPlayer(frame);
+  assert.deepEqual(seeks, [99.75]);
+  playerState = 1;
+  events.onStateChange({ data: 1 });
+  time = 154.375;
+  tick();
+  assert.equal(stored.get(`watchpaper-video-position:${videoId}`), '154.375');
+  scope.selected = { id: 'lmnopqrstuv' };
+  time = 160.25;
+  events.onStateChange({ data: 2 });
+  assert.equal(scope.lastVideoPosition(videoId), 160.25);
+  assert.equal(scope.lastVideoPosition('lmnopqrstuv'), 0);
+  playerState = 0;
+  events.onStateChange({ data: 0 });
+  scope.savePlaybackPosition();
+  assert.equal(scope.lastVideoPosition(videoId), 0);
+});
+
+test('shows loading beside existing queue entries and clears it when feeds finish', async () => {
+  let finishFeed;
+  const reader = { innerHTML: '' };
+  const list = { innerHTML: '', querySelectorAll: () => [] };
+  const node = { value: '', textContent: '' };
+  const scope = vm.createContext({
+    channels: [{ source: '@channel' }], selected: null,
+    videos: [{ id: 'abcdefghijk', title: 'Saved video', channel: 'Channel' }],
+    reader, list, loadingFeeds: false,
+    document: { querySelector: () => node, body: { classList: { toggle() {} } } },
+    state: () => new Set(), escape: value => value,
+    updateFilters() {}, renderChannels() {}, renderChannelLine() {},
+    loadMoreControl: () => '', composeVideos() {}, saveChannels() {},
+    savePlaybackPosition() {}, clearInterval() {},
+    playbackTimer: undefined, dockedPlayer: undefined,
+    fetchChannel: () => new Promise(resolve => { finishFeed = resolve; }),
+    selectVideo() {},
+  });
+  vm.runInContext(app.slice(app.indexOf('function feedLoadingMarkup()'), app.indexOf('function readerDate(')), scope);
+  vm.runInContext(app.slice(app.indexOf('function renderReader()'), app.indexOf('function setReaderMode(')), scope);
+  vm.runInContext(app.slice(app.indexOf('async function loadChannels()'), app.indexOf('function filteredVideos()')), scope);
+  scope.filteredVideos = () => scope.videos;
+  const loading = scope.loadChannels();
+  assert.match(list.innerHTML, /role="status"/);
+  assert.match(list.innerHTML, /Saved video/);
+  assert.match(reader.innerHTML, /Getting your reading queue ready/);
+  assert.doesNotMatch(reader.innerHTML, /Nothing open yet/);
+  scope.videos = [];
+  finishFeed([]);
+  await loading;
+  assert.doesNotMatch(list.innerHTML, /loading-spinner/);
+  assert.match(reader.innerHTML, /Nothing open yet/);
 });

@@ -22,6 +22,9 @@ let dockedPlayer;
 let dockedFrame;
 let dockedPlayerReady;
 let videoSeekRequest = 0;
+let playbackTimer;
+let dockedVideoId;
+let dockedPlayerLoaded = false;
 const list = document.querySelector('#video-list');
 const reader = document.querySelector('#reader');
 const channelLine = document.querySelector('#channel-line');
@@ -243,6 +246,7 @@ async function loadChannels() {
   }
   loadingFeeds = true;
   render();
+  if (!selected) renderReader();
   const results = [];
   // Fetch one feed at a time so a large subscription import stays within API capacity.
   for (const channel of channels) {
@@ -322,9 +326,13 @@ function loadMoreControl() {
   return `<button class="load-more" id="load-more" type="button"${channel.loadingMore ? ' disabled aria-busy="true"' : ''}>${channel.loadingMore ? 'Loading more videos…' : 'Load 10 more videos'}</button>`;
 }
 
+function feedLoadingMarkup() {
+  return '<div class="feed-loading" role="status"><span class="loading-spinner" aria-hidden="true"></span><span>Loading channels…</span></div>';
+}
+
 function emptyList() {
   const query = document.querySelector('#search').value.trim();
-  if (loadingFeeds) return '<p class="list-empty"><strong>Loading channels…</strong>Fetching the latest videos from each feed.</p>';
+  if (loadingFeeds) return '';
   if (query) return `<p class="list-empty"><strong>No titles match “${escape(query)}”.</strong>Search covers titles and channel names, not transcript text.</p>`;
   if (!videos.length) return '<p class="list-empty"><strong>No videos yet.</strong>Paste a video link or add a channel to fill this index.</p>';
   if (activeFilter === 'unread') return '<p class="list-empty"><strong>Nothing unread.</strong>You have read everything in the current feed.</p>';
@@ -340,7 +348,7 @@ function render() {
   renderChannelLine(visible.length);
   const unreadCount = videos.filter(video => !read.has(video.id)).length;
   document.querySelector('#queue-drawer-count').textContent = `${unreadCount} unread`;
-  list.innerHTML = (visible.map(video => {
+  list.innerHTML = (loadingFeeds ? feedLoadingMarkup() : '') + (visible.map(video => {
     const unread = !read.has(video.id);
     const active = video.id === selected?.id;
     const date = video.published
@@ -481,11 +489,32 @@ function videoControlIcon(name) {
   return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${paths[name]}</svg>`;
 }
 
+function lastVideoPosition(id) {
+  const seconds = Number(localStorage.getItem(`watchpaper-video-position:${id}`));
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+}
+
+function savePlaybackPosition() {
+  if (!dockedPlayerLoaded || !dockedVideoId || !dockedPlayer?.getCurrentTime) return;
+  if (dockedPlayer.getPlayerState?.() === 0) return;
+  const seconds = dockedPlayer.getCurrentTime();
+  if (!Number.isFinite(seconds) || seconds < 0) return;
+  try { localStorage.setItem(`watchpaper-video-position:${dockedVideoId}`, String(seconds)); } catch {}
+  if (selected?.id === dockedVideoId) videoStart = seconds;
+}
+
 function renderReader() {
+  savePlaybackPosition();
+  clearInterval(playbackTimer);
+  dockedPlayerLoaded = false;
   dockedPlayer?.destroy();
   dockedPlayer = dockedFrame = dockedPlayerReady = undefined;
   document.body.classList.toggle('is-reading', Boolean(selected));
   if (!selected) {
+    if (loadingFeeds) {
+      reader.innerHTML = `<div class="reader-empty reader-loading">${feedLoadingMarkup()}<h2>Getting your reading queue ready.</h2><p>Fetching the latest videos from your channels.</p><div class="loading-lines" aria-hidden="true"><span></span><span></span><span></span></div></div>`;
+      return;
+    }
     reader.innerHTML = '<div class="reader-empty"><h2>Nothing open yet.</h2><p>Pick a video from your queue, or paste a YouTube link above to start reading.</p></div>';
     return;
   }
@@ -515,14 +544,25 @@ function renderReader() {
   const resizeVideo = document.querySelector('#resize-video');
   if (resizeVideo) resizeVideo.onclick = toggleVideoSize;
   renderModeContent();
+  const frame = document.querySelector('#video-frame');
+  if (frame) readyVideoPlayer(frame).catch(() => {});
 }
 
 function setReaderMode(mode) {
   if (!['distill', 'focus', 'raw'].includes(mode) || mode === readerMode) return;
   readerMode = mode;
   localStorage.setItem('watchpaper-reader-mode', mode);
-  refreshReader();
-  document.querySelector(`#mode-${mode}`)?.focus({ preventScroll: true });
+  const top = reader.scrollTop;
+  reader.querySelectorAll('.mode-option').forEach(button => {
+    const active = button.dataset.mode === mode;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-selected', String(active));
+    button.tabIndex = active ? 0 : -1;
+  });
+  reader.querySelector('#reader-mode-content').setAttribute('aria-labelledby', `mode-${mode}`);
+  renderModeContent();
+  reader.scrollTop = top;
+  reader.querySelector(`#mode-${mode}`).focus({ preventScroll: true });
 }
 
 function toggleVideoSize() {
@@ -538,7 +578,6 @@ function toggleVideoSize() {
 
 function toggleVideoDock() {
   videoOpen = !videoOpen;
-  if (!videoOpen) videoStart = 0;
   localStorage.setItem('watchpaper-video-open', videoOpen ? '1' : '0');
   refreshReader();
 }
@@ -557,14 +596,34 @@ function youtubeAPI() {
 }
 
 async function readyVideoPlayer(frame) {
+  const videoId = selected.id;
   const api = await youtubeAPI();
   if (!frame.isConnected) throw new Error('The video changed.');
   if (frame === dockedFrame && dockedPlayerReady) return dockedPlayerReady;
   dockedFrame = frame;
+  dockedVideoId = videoId;
   dockedPlayerReady = new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('The player did not respond.')), 15000);
     dockedPlayer = new api.Player(frame, { events: {
-      onReady: event => { clearTimeout(timer); resolve(event.target); },
+      onReady: event => {
+        clearTimeout(timer);
+        if (frame !== dockedFrame || !frame.isConnected) { reject(new Error('The video changed.')); return; }
+        dockedPlayerLoaded = true;
+        const resume = lastVideoPosition(videoId);
+        if (resume > 0) event.target.seekTo(resume, true);
+        resolve(event.target);
+      },
+      onStateChange: event => {
+        if (frame !== dockedFrame || !frame.isConnected) return;
+        clearInterval(playbackTimer);
+        if (event.data === 0) {
+          try { localStorage.removeItem(`watchpaper-video-position:${videoId}`); } catch {}
+          if (selected?.id === videoId) videoStart = 0;
+        } else if ([1, 2, 3].includes(event.data)) {
+          savePlaybackPosition();
+          if (event.data === 1) playbackTimer = setInterval(savePlaybackPosition, 1000);
+        }
+      },
       onError: () => { clearTimeout(timer); reject(new Error('The video is unavailable.')); },
     } });
   });
@@ -678,7 +737,7 @@ function selectVideo(id, scroll = true) {
   transcriptState = 'idle';
   transcriptError = '';
   resetFocusCleanupState();
-  videoStart = 0;
+  videoStart = lastVideoPosition(id);
   const read = state('watchpaper-read');
   read.add(id);
   saveState('watchpaper-read', read);
@@ -1235,6 +1294,8 @@ channelPicker.addEventListener('toggle', () => {
   channelPicker.querySelector('.channel-picker-disclose').textContent = channelPicker.open ? 'Close' : 'Choose';
   if (channelPicker.open && openedFromSummary) channelSearch.focus();
 });
+window.addEventListener('pagehide', () => savePlaybackPosition());
+document.addEventListener('visibilitychange', () => { if (document.hidden) savePlaybackPosition(); });
 const wideQueue = matchMedia('(min-width: 60rem)');
 document.querySelector('#queue-drawer').open = wideQueue.matches;
 wideQueue.addEventListener('change', event => { document.querySelector('#queue-drawer').open = event.matches; });
