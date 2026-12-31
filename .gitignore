@@ -17,3 +17,7 @@ dist/
 .agents/
 skills-lock.json
 design_handoff_whiteroom/
+.spacefast/state.json
+/.spacefast-*
+.spacefast/.spacefast-*
+.spacefast/.space-link-*.tmp

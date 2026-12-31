@@ -729,6 +729,7 @@ function selectVideo(id, scroll = true) {
   const mobile = matchMedia('(max-width: 59.999rem)').matches;
   if (mobile) document.querySelector('#queue-drawer').open = false;
   if (selected?.id === id) {
+    if (transcriptState === 'error') loadTranscript();
     if (mobile && scroll) reader.scrollIntoView({ behavior: 'auto', block: 'start' });
     return;
   }

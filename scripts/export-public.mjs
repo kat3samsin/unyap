@@ -9,7 +9,7 @@ const files = [
   '.gitignore', '.nvmrc', 'README.md', 'SECURITY.md', 'docs/vidreader.png',
   'package.json', 'package-lock.json', 'requirements.in', 'requirements.txt',
   'server.mjs', 'chatgpt.mjs', 'request-security.mjs', 'static-files.mjs',
-  'focus-cleanup.mjs', 'vtt.mjs', 'app.js', 'preferences-init.js',
+  'reader-ai.mjs', 'youtube.mjs', 'focus-cleanup.mjs', 'vtt.mjs', 'app.js', 'preferences-init.js',
   'index.html', 'favicon.svg', 'reader.css', 'tokens.css',
   'test/focus-cleanup.test.mjs',
   'test/server-static.test.mjs', 'test/youtube-transcript.test.mjs', 'test/vtt.test.mjs',

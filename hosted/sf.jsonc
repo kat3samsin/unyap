@@ -1,0 +1,5 @@
+{
+  "access": {
+    "public": ["/", "/index.html", "/style.css", "/favicon.svg", "/vidreader.png", "/login.js"]
+  }
+}
