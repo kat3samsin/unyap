@@ -16,7 +16,7 @@ const session = await space.access.getSession();
 const owner = principal(session);
 const signedIn = owner !== null;
 const account = signedIn ? encodeURIComponent(owner) : 'guest';
-const lifetime = new AbortController();
+let lifetime = new AbortController();
 const accountLink = document.querySelector('#account-link');
 if (signedIn) {
   document.querySelector('#account-name').textContent = session.displayName || 'Spacefast';
@@ -45,12 +45,14 @@ function clearKeys() {
 }
 window.addEventListener('pagehide', clearKeys);
 
-function clearSession() {
+function clearSession({ keepReader = false } = {}) {
+  if (lifetime.signal.aborted) return;
   clearKeys();
   sessionStorage.removeItem('vidreader-last-transcript');
   lifetime.abort();
   settings.close();
-  document.body.hidden = true;
+  if (keepReader) lifetime = new AbortController();
+  else document.body.hidden = true;
 }
 
 let focusCount = 0;
@@ -74,14 +76,15 @@ window.addEventListener('focus', () => { focusCount++; checkSession(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkSession(); });
 
 async function generate(request) {
-  if (!await checkSession() || request.apiKey !== keyStorage.getItem(`watchpaper-summary-key-${request.provider}`)) {
+  const { signal } = lifetime;
+  if (!await checkSession() || signal.aborted || request.apiKey !== keyStorage.getItem(`watchpaper-summary-key-${request.provider}`)) {
     throw new Error('Your session or API key changed. Try again.');
   }
-  return generateWithKey({ ...request, signal: AbortSignal.any([lifetime.signal, request.signal]) });
+  return generateWithKey({ ...request, signal: AbortSignal.any([signal, request.signal]) });
 }
 
 accountLink.addEventListener('click', () => {
-  clearSession();
+  clearSession({ keepReader: !signedIn });
   if (!signedIn) return;
   window.localStorage.setItem(logoutKey, account + '/' + Date.now());
   window.localStorage.removeItem(logoutKey);
@@ -103,9 +106,11 @@ async function hostedTranscript(videoId) {
     const cached = JSON.parse(sessionStorage.getItem(key));
     if (cached?.videoId === videoId) return cached.lines;
   } catch {}
-  const response = await fetch('/api/transcript?videoId=' + encodeURIComponent(videoId));
+  const { signal } = lifetime;
+  const response = await fetch('/api/transcript?videoId=' + encodeURIComponent(videoId), { signal });
   if (response.status === 403) throw new Error('Could not access captions. Reload the reader and try again.');
   const payload = await response.json();
+  signal.throwIfAborted();
   if (!response.ok) throw new Error(payload.error);
   try { sessionStorage.setItem(key, JSON.stringify({ videoId, lines: payload.lines })); } catch {}
   return payload.lines;

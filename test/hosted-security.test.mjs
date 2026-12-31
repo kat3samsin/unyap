@@ -35,10 +35,11 @@ async function reader(initial = owner) {
   const tab = { window, document, listeners, input, session: initial, calls: [], reloads: 0 };
   await vm.runInNewContext(bootstrap, {
     window, document, AbortController, AbortSignal, matchMedia: () => ({ matches: false }),
+    fetch: () => Response.json({ lines: ['sample'] }),
     location: { reload() { tab.reloads++; }, replace(url) { tab.destination = url; } },
     sdk: { space: { access: { getSession: () => tab.session } } },
     ai: { generateWithKey(args) { tab.calls.push(args); tab.session = guest; return 'malformed response'; } },
-    app: { start(queue, keys, transcript, check, generate) { Object.assign(tab, { queue, keys, generate }); } },
+    app: { start(queue, keys, transcript, check, generate) { Object.assign(tab, { queue, keys, transcript, generate }); } },
   });
   tab.keys.setItem(key, request.apiKey);
   return tab;
@@ -70,6 +71,28 @@ test('cleanup rechecks the owner before retrying and blocks failed session check
   unavailable.session = Promise.reject(new Error('offline'));
   await assert.rejects(unavailable.generate(request), /session or API key changed/);
   assert.equal(unavailable.calls.length, 0);
+});
+
+test('opening sign-in in another tab clears guest data and leaves the reader usable', async () => {
+  const tab = await reader(guest);
+  tab.input.value = request.apiKey;
+  await tab.transcript('cached');
+  await tab.generate(request);
+  const pending = tab.generate(request);
+  const captions = tab.transcript('pending');
+  tab.listeners.click({ metaKey: true });
+  assert.ok(!tab.document.body.hidden);
+  assert.equal(tab.keys.getItem(key), null);
+  assert.equal(tab.input.value, '');
+  assert.equal(tab.calls[0].signal.aborted, true);
+  tab.keys.setItem(key, request.apiKey);
+  await assert.rejects(pending, /session or API key changed/);
+  await assert.rejects(captions, { name: 'AbortError' });
+  assert.equal(tab.queue.getItem('vidreader-last-transcript'), null);
+  await tab.generate(request);
+  assert.equal(tab.calls[1].signal.aborted, false);
+  await tab.transcript('new');
+  assert.equal(JSON.parse(tab.queue.getItem('vidreader-last-transcript')).videoId, 'new');
 });
 
 test('logout blocks pending requests, removes the marker and signs out only matching tabs', async () => {
