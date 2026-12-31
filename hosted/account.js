@@ -57,19 +57,18 @@ function clearSession({ keepReader = false } = {}) {
 
 let focusCount = 0;
 async function checkSession() {
-  if (lifetime.signal.aborted) return false;
+  const { signal } = lifetime;
+  if (signal.aborted) return false;
   const focus = focusCount;
+  let current;
   try {
-    const current = principal(await space.access.getSession());
-    if (current === owner) return focus === focusCount && !lifetime.signal.aborted;
-  } catch {
-    // The SDK rejects pending checks when focus starts a fresh one.
-    if (focus !== focusCount) return false;
-  }
-  if (!lifetime.signal.aborted) {
-    clearSession();
-    location.reload();
-  }
+    current = principal(await space.access.getSession());
+  } catch {}
+  // The SDK rejects pending checks when focus starts a fresh one.
+  if (focus !== focusCount || signal.aborted) return false;
+  if (current === owner) return true;
+  clearSession();
+  location.reload();
   return false;
 }
 window.addEventListener('focus', () => { focusCount++; checkSession(); });
@@ -83,18 +82,33 @@ async function generate(request) {
   return generateWithKey({ ...request, signal: AbortSignal.any([signal, request.signal]) });
 }
 
-accountLink.addEventListener('click', () => {
+const logoutChannel = signedIn ? new BroadcastChannel(logoutKey) : null;
+function changeAccount(event) {
+  if (event.type === 'auxclick' && event.button !== 1) return;
   clearSession({ keepReader: !signedIn });
   if (!signedIn) return;
-  window.localStorage.setItem(logoutKey, account + '/' + Date.now());
-  window.localStorage.removeItem(logoutKey);
-});
-window.addEventListener('storage', event => {
-  if (signedIn && event.key === logoutKey && event.newValue?.startsWith(account + '/')) {
-    clearSession();
-    location.replace('/');
+  event.preventDefault();
+  try {
+    // Older tabs listen only for storage events.
+    window.localStorage.setItem(logoutKey, account + '/' + Date.now());
+    window.localStorage.removeItem(logoutKey);
+  } catch {
+    logoutChannel.postMessage(account);
   }
-});
+  location.replace(accountLink.href);
+}
+accountLink.addEventListener('click', changeAccount);
+accountLink.addEventListener('auxclick', changeAccount);
+function signedOutElsewhere() {
+  clearSession();
+  location.replace('/');
+}
+if (signedIn) {
+  logoutChannel.onmessage = event => { if (event.data === account) signedOutElsewhere(); };
+  window.addEventListener('storage', event => {
+    if (event.key === logoutKey && event.newValue?.startsWith(account + '/')) signedOutElsewhere();
+  });
+}
 window.addEventListener('pageshow', event => {
   if (event.persisted) location.reload();
 });

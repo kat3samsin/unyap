@@ -35,11 +35,15 @@ async function reader(initial = owner) {
   const tab = { window, document, listeners, input, session: initial, calls: [], reloads: 0 };
   await vm.runInNewContext(bootstrap, {
     window, document, AbortController, AbortSignal, matchMedia: () => ({ matches: false }),
+    BroadcastChannel: class {
+      constructor(name) { this.name = name; tab.channel = this; }
+      postMessage(data) { this.data = data; }
+    },
     fetch: () => Response.json({ lines: ['sample'] }),
     location: { reload() { tab.reloads++; }, replace(url) { tab.destination = url; } },
     sdk: { space: { access: { getSession: () => tab.session } } },
     ai: { generateWithKey(args) { tab.calls.push(args); tab.session = guest; return 'malformed response'; } },
-    app: { start(queue, keys, transcript, check, generate) { Object.assign(tab, { queue, keys, transcript, generate }); } },
+    app: { start(queue, keys, transcript, check, generate) { Object.assign(tab, { queue, keys, transcript, check, generate }); } },
   });
   tab.keys.setItem(key, request.apiKey);
   return tab;
@@ -95,13 +99,29 @@ test('opening sign-in in another tab clears guest data and leaves the reader usa
   assert.equal(JSON.parse(tab.queue.getItem('vidreader-last-transcript')).videoId, 'new');
 });
 
+test('middle-clicking sign-in clears guest keys and invalidates pending settings checks', async () => {
+  const tab = await reader(guest);
+  const pending = Promise.withResolvers();
+  tab.session = pending.promise;
+  const check = tab.check();
+  tab.listeners.auxclick({ type: 'auxclick', button: 1 });
+  assert.equal(tab.keys.getItem(key), null);
+  pending.resolve(guest);
+  assert.equal(await check, false);
+  tab.session = guest;
+  assert.equal(await tab.check(), true);
+});
+
 test('logout blocks pending requests, removes the marker and signs out only matching tabs', async () => {
   const tab = await reader();
   assert.equal(tab.window.localStorage.getItem('vidreader-logout'), null);
   const pending = Promise.withResolvers();
   tab.session = pending.promise;
   const action = tab.generate(request);
-  tab.listeners.click();
+  const click = Object.assign(new Event('click', { cancelable: true }), { metaKey: true });
+  tab.listeners.click(click);
+  assert.equal(click.defaultPrevented, true);
+  assert.equal(tab.destination, '/__spacefast/access/logout?return=/');
   pending.resolve(owner);
   await assert.rejects(action, /session or API key changed/);
   assert.equal(tab.calls.length, 0);
@@ -114,12 +134,35 @@ test('logout blocks pending requests, removes the marker and signs out only matc
   assert.equal(other.destination, '/');
 });
 
+test('middle-clicking sign-out still notifies other tabs when storage is full', async () => {
+  const tab = await reader();
+  const other = await reader();
+  tab.window.localStorage.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); };
+  const click = Object.assign(new Event('auxclick', { cancelable: true }), { button: 1 });
+  tab.listeners.auxclick(click);
+  assert.equal(click.defaultPrevented, true);
+  assert.equal(tab.destination, '/__spacefast/access/logout?return=/');
+  assert.equal(tab.keys.getItem(key), null);
+  assert.equal(tab.window.localStorage.getItem('vidreader-logout'), null);
+  assert.equal(other.channel.name, tab.channel.name);
+  other.channel.onmessage({ data: 'account%3Atwo' });
+  assert.equal(other.keys.getItem(key), request.apiKey);
+  other.channel.onmessage({ data: tab.channel.data });
+  assert.equal(other.keys.getItem(key), null);
+  assert.equal(other.destination, '/');
+});
+
 test('hosted pages allow only same-origin scripts and both AI actions use the session guard', async () => {
   const { default: handler } = await import('../dist/hosted/handler.mjs');
   const response = await handler.fetch(new Request('https://example.org/reader/'));
   assert.match(response.headers.get('content-security-policy'), /script-src 'self';/);
   const landing = await built('index.html');
   assert.match(landing.slice(0, landing.indexOf('<link')), /Content-Security-Policy.*script-src 'self';/);
+  const { headers } = JSON.parse(await built('sf.jsonc'));
+  for (const path of ['/', '/index.html']) {
+    const rule = headers.find(rule => rule.source === path);
+    assert.equal(rule.headers.find(header => header.key === 'Content-Security-Policy').value, "frame-ancestors 'none'");
+  }
   const app = await built('app.js');
   assert.doesNotMatch(app, /iframe_api/);
   assert.match(app, /await summarize\([^;]*, generate\)/);
