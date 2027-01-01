@@ -2,7 +2,7 @@
 
 **Less yap. More reading.**
 
-Paste a public YouTube link to read the transcript. Follow channels, save videos for later, or jump to a moment by selecting a timestamp.
+Paste a public YouTube link to read its English captions. Follow channels, save videos for later, or jump to a moment by selecting a timestamp.
 
 [Try Unyap](https://unyap.space.fast/reader/) · [Run locally](#run-locally)
 
