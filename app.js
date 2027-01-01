@@ -558,7 +558,7 @@ function renderReader() {
       : `<div class="reader-empty digest-copy"><h2>Three ways to read</h2>
           <div class="digest-topics-item"><h3>Focus</h3><p>Read the full transcript in paragraphs. Tap a timestamp to play that part.</p></div>
           <div class="digest-topics-item"><h3>Raw</h3><p>Check the original captions line by line.</p></div>
-          <div class="digest-topics-item"><h3>Distill</h3><p>Use your own AI key for the main takeaway and up to three key details.</p></div>
+          <div class="digest-topics-item"><h3>Distill</h3><p>Choose an AI provider to get the main takeaway and up to three key details.</p></div>
         </div>`;
     return;
   }
@@ -713,7 +713,10 @@ function renderModeContent() {
   else renderModeBody(target, saved);
   if (transcriptState === 'error') showCaptionError(target, saved);
   if (transcriptState === 'pasted') {
-    target.insertAdjacentHTML('afterbegin', '<p class="mode-meta pasted-note">Using the transcript you pasted in this tab.</p>');
+    const note = saved
+      ? 'Distill again uses the transcript you pasted in this tab.'
+      : 'Using the transcript you pasted in this tab.';
+    target.insertAdjacentHTML('afterbegin', `<p class="mode-meta pasted-note">${note}</p>`);
   }
   if (previous) {
     target.querySelectorAll('#digest-copy details').forEach((item, index) => {
@@ -944,6 +947,7 @@ pasteDialog.onclose = () => {
 pasteDialog.querySelector('form').onsubmit = event => {
   if (event.submitter?.value === 'cancel') return;
   event.preventDefault();
+  if (!pasteDialog.open) return;
   const result = captionSource.paste(selected.id, pasteText.value);
   if (!result) {
     pasteText.setCustomValidity('Paste some transcript text, not just timestamps.');
@@ -972,6 +976,7 @@ async function loadTranscript() {
   transcriptRequest?.abort();
   transcriptRequest = new AbortController();
   const { signal } = transcriptRequest;
+  signal.addEventListener('abort', () => pasteDialog.close(), { once: true });
   transcriptState = 'loading';
   transcriptError = null;
   renderModeContent();
