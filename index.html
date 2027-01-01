@@ -3,22 +3,22 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>VidReader</title>
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=blue-play" />
+    <title>Unyap</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=unyap-gloss" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Instrument+Sans:ital,wght@0,400..700;1,400..600&family=Newsreader:ital,opsz,wght@0,6..72,400..700;1,6..72,400..600&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="./reader.css?v=reader-loading-20261115" />
+    <link rel="stylesheet" href="./reader.css?v=caption-recovery" />
     <script src="./preferences-init.js"></script>
   </head>
   <body>
     <header class="masthead">
       <div class="mast-main">
-        <a class="wordmark" href="/" aria-label="VidReader home"><img class="wordmark-mark" src="/favicon.svg?v=blue-play" alt="" width="40" height="30" /><span>VidReader</span></a>
+        <a class="wordmark" href="/" aria-label="Unyap home"><img class="wordmark-mark" src="/favicon.svg?v=unyap-gloss" alt="" width="36" height="36" /><span>Unyap</span></a>
         <form class="link-form" id="video-form">
           <label for="video-url">Video link</label>
           <div class="link-row">
-            <input id="video-url" type="url" inputmode="url" autocomplete="url" aria-describedby="video-helper" aria-required="true" placeholder="https://www.youtube.com/watch?v=…" required />
+            <input id="video-url" type="url" inputmode="url" autocomplete="url" aria-describedby="video-helper" aria-required="true" placeholder="YouTube link" required />
             <button class="chip chip-primary" id="read-video" type="submit">Read video</button>
             <button class="chip chip-quiet follow-channel-icon" id="add-channel" type="button" aria-label="Follow channel" title="Follow channel"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></button>
           </div>
@@ -35,8 +35,8 @@
     <main class="app-main">
       <section class="intake" aria-labelledby="intake-title">
         <div class="intake-copy">
-          <h1 id="intake-title">Save your time reading.</h1>
-          <p>Paste a YouTube link and read the transcript instead.</p>
+          <h1 id="intake-title">What would you rather read?</h1>
+          <p>Paste a YouTube link above to turn the captions into a page.</p>
         </div>
       </section>
       <section class="workspace">
@@ -79,12 +79,21 @@
         <article class="reader" id="reader" aria-label="Reader" tabindex="0"></article>
       </section>
     </main>
+    <dialog id="paste-dialog" aria-labelledby="paste-title">
+      <form method="dialog">
+        <button class="close" value="cancel" formnovalidate aria-label="Close">×</button>
+        <h2 id="paste-title">Paste transcript</h2>
+        <label>Transcript<textarea id="paste-text" rows="9" maxlength="200000" required autofocus aria-describedby="paste-help"></textarea></label>
+        <p class="helper" id="paste-help">Paste plain text with or without timestamps. This tab keeps a copy. Only an AI action sends the text to your provider.</p>
+        <button class="chip chip-primary submit" value="use">Use transcript</button>
+      </form>
+    </dialog>
     <dialog id="channel-dialog">
       <form method="dialog">
         <button class="close" value="cancel" formnovalidate aria-label="Close">×</button>
         <h2>Add a channel</h2>
         <label>Channel URL or @handle<input id="channel-url" aria-describedby="channel-helper" aria-required="true" placeholder="youtube.com/@creator" required /></label>
-        <p class="helper" id="channel-helper" data-default="VidReader reads the channel’s public feed and pulls English captions when they exist.">VidReader reads the channel’s public feed and pulls English captions when they exist.</p>
+        <p class="helper" id="channel-helper" data-default="Unyap reads the channel’s public feed and pulls English captions when they exist.">Unyap reads the channel’s public feed and pulls English captions when they exist.</p>
         <button class="chip chip-primary submit" value="default">Add channel</button>
         <section class="subscription-import" aria-labelledby="subscription-import-title">
           <h3 id="subscription-import-title">Import YouTube subscriptions</h3>
@@ -162,13 +171,14 @@
         <label id="summary-key-wrap">API key<input id="summary-key" type="password" autocomplete="off" placeholder="Not needed for Codex or Claude sessions" /></label>
         <label>Model<select id="summary-model"></select></label>
         <label id="custom-model-wrap" hidden>Custom model<input id="custom-summary-model" placeholder="Provider model ID" /></label>
-        <label>Distillation prompt<textarea id="summary-prompt" rows="4" placeholder="e.g. Give me a three-bullet summary and one question to sit with"></textarea></label>
+        <label>Distillation prompt<textarea id="summary-prompt" rows="4" placeholder="Leave blank for a brief summary with a diagram when useful."></textarea></label>
         <p class="helper">Nothing is sent until you choose an AI action. Focus uses the provider and model, but never this distillation prompt.</p>
         </section>
         <button class="chip chip-primary submit" id="save-summary-settings" value="default">Done</button>
       </form>
     </dialog>
     <div class="toast-region" id="toast-region" aria-live="polite" hidden></div>
-    <script src="./app.js?v=reader-loading-20261115"></script>
+    <script src="./caption-source.js"></script>
+    <script src="./app.js?v=caption-recovery"></script>
   </body>
 </html>

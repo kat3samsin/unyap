@@ -1,6 +1,6 @@
 {
   "access": {
-    "public": ["/", "/index.html", "/style.css", "/favicon.svg", "/vidreader.png", "/login.js"]
+    "public": ["/", "/index.html", "/style.css", "/favicon.svg", "/unyap.webp", "/bricolage-bold.woff2", "/bricolage-OFL.txt", "/vidreader.png", "/cat.js", "/login.js"]
   },
   "headers": [
     {

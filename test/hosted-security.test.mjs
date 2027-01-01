@@ -11,7 +11,7 @@ const built = name => readFile(new URL('../dist/hosted/' + name, import.meta.url
 const bootstrap = (await built('bootstrap.js'))
   .replace("await import('/__spacefast/client.js')", 'sdk')
   .replace("await import('/reader-ai.js')", 'ai')
-  .replace("await import('/app.js?v=session-check')", 'app');
+  .replace("await import('/app.js?v=caption-recovery')", 'app');
 const owner = { state: 'authenticated', principal: 'account:one' };
 const guest = { state: 'anonymous' };
 const key = 'watchpaper-summary-key-openai';
@@ -39,7 +39,7 @@ async function reader(initial = owner) {
       constructor(name) { this.name = name; tab.channel = this; }
       postMessage(data) { this.data = data; }
     },
-    fetch: () => Response.json({ lines: ['sample'] }),
+    fetch: () => Response.json({ lines: [{ content: 'sample' }] }),
     location: { reload() { tab.reloads++; }, replace(url) { tab.destination = url; } },
     sdk: { space: { access: { getSession: () => tab.session } } },
     ai: { generateWithKey(args) { tab.calls.push(args); tab.session = guest; return 'malformed response'; } },
@@ -80,10 +80,10 @@ test('cleanup rechecks the owner before retrying and blocks failed session check
 test('opening sign-in in another tab clears guest data and leaves the reader usable', async () => {
   const tab = await reader(guest);
   tab.input.value = request.apiKey;
-  await tab.transcript('cached');
+  await tab.transcript.load('cached');
   await tab.generate(request);
   const pending = tab.generate(request);
-  const captions = tab.transcript('pending');
+  const captions = tab.transcript.load('pending');
   tab.listeners.click({ metaKey: true });
   assert.ok(!tab.document.body.hidden);
   assert.equal(tab.keys.getItem(key), null);
@@ -95,7 +95,7 @@ test('opening sign-in in another tab clears guest data and leaves the reader usa
   assert.equal(tab.queue.getItem('vidreader-last-transcript'), null);
   await tab.generate(request);
   assert.equal(tab.calls[1].signal.aborted, false);
-  await tab.transcript('new');
+  await tab.transcript.load('new');
   assert.equal(JSON.parse(tab.queue.getItem('vidreader-last-transcript')).videoId, 'new');
 });
 
@@ -186,4 +186,31 @@ test('only the active YouTube frame can report a valid playback position', t => 
   position(-1);
   position('50');
   assert.equal(player.getCurrentTime(), 12.5);
+});
+
+test('classifies failures from both YouTube requests before reporting missing captions', async t => {
+  const { default: handler } = await import('../dist/hosted/handler.mjs');
+  const track = { languageCode: 'en', baseUrl: 'https://www.youtube.com/api/timedtext' };
+  const player = tracks => Response.json({
+    playabilityStatus: { status: 'OK' },
+    captions: { playerCaptionsTracklistRenderer: { captionTracks: tracks } },
+  });
+  const limited = () => new Response('', { status: 429, headers: { 'retry-after': '90' } });
+  const responses = [
+    limited(), player([track]), limited(), player([]),
+    Response.json({ playabilityStatus: { status: 'LOGIN_REQUIRED' } }),
+    player([track]), new Response(''), new Response('', { status: 500 }),
+  ];
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (!responses.length) throw new TypeError('private network diagnostics');
+    return responses.shift();
+  });
+  for (const status of [429, 429, 404, 403, 503, 503, 502]) {
+    const response = await handler.fetch(new Request('https://example.org/api/transcript?videoId=abcdefghijk'));
+    assert.equal(response.status, status);
+    if (status === 429) assert.equal(response.headers.get('retry-after'), '90');
+    const body = await response.json();
+    if (status === 403) assert.equal(body.reason, 'restricted');
+    assert.doesNotMatch(body.error, /private network diagnostics/);
+  }
 });

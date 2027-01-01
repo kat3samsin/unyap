@@ -2,11 +2,71 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
+import { summarize } from '../reader-ai.mjs';
 
 const app = await readFile(new URL('../app.js', import.meta.url), 'utf8');
 const context = vm.createContext({});
 vm.runInContext(app.slice(app.indexOf('const escape ='), app.indexOf('const timestampSeconds')), context);
-const formatDistillation = value => context.formatDistillation(value);
+vm.runInContext(app.slice(app.indexOf('const timestampSeconds'), app.indexOf('\n', app.indexOf('const timestampSeconds'))), context);
+vm.runInContext(app.slice(app.indexOf('function timestampButton'), app.indexOf('function cachedFocusCleanup')), context);
+const formatDistillation = (value, cues) => context.formatDistillation(value, cues);
+
+test('default distillation stays brief while custom prompts keep their own format', async () => {
+  const run = prompt => summarize({ prompt, transcript: 'hello' }, null, request => request);
+  const article = await run('  ');
+  assert.match(article.instructions, /Avoid generic lead-ins like "The speaker says"/);
+  assert.doesNotMatch(article.instructions, /120 words|one sentence below/);
+  assert.match(article.instructions, /Take more space/);
+  assert.match(article.instructions, /why it matters/);
+  assert.match(article.instructions, /where people agree or disagree/);
+  assert.match(article.instructions, /flow diagram only if/);
+  assert.match(article.instructions, /simple, familiar words and active voice/);
+  assert.match(article.instructions, /one action per sentence in 20 words or fewer/);
+  assert.match(article.instructions, /## Topics.*up to three distinct points/);
+  assert.match(article.instructions, /Omit empty sections[\s\S]+## Glossary[\s\S]+## Other things to know/);
+  assert.doesNotMatch(article.instructions, /## (Also in the video|Chapters)/);
+  const custom = await run('Only a table');
+  assert.match(custom.instructions, /Only a table/);
+  assert.doesNotMatch(custom.instructions, /## (Topics|Glossary|Other things to know)|The speaker says|flow diagram|active voice/);
+});
+
+test('optional sections start collapsed and keep later headings outside them', () => {
+  const html = formatDistillation([
+    'Main idea.', '## Glossary', '### A term', 'Definition.',
+    '## Other things to know', '- A useful exception.', '## Next', 'More.',
+  ].join('\n'));
+  assert.match(html, /<details><summary>Glossary<\/summary>/);
+  assert.match(html, /<details><summary>Other things to know<\/summary>/);
+  assert.match(html, /<li>A useful exception\.<\/li><\/ul><\/div><\/details><\/section><section class="distillation-section"><h4>Next/);
+  assert.doesNotMatch(formatDistillation('Main idea.'), /<details/);
+});
+
+test('flow diagrams keep labels in order and treat them as plain text', () => {
+  const html = formatDistillation('## Topics\n### Process\n```flow\nStart\n\n<img src=x>\nEnd\n```\nNext.');
+  assert.match(html, /<ol aria-label="Flow diagram"><li>Start<\/li><li>&lt;img src=x&gt;<\/li><li>End<\/li><\/ol><\/div><p>Next\.<\/p>/);
+  for (const block of ['~~~flow\nOne\n~~~', '```flow\n1\n2\n3\n4\n5\n6\n```', '```js\na\nb\n```']) {
+    assert.match(formatDistillation(block), /^<pre class="code">/);
+  }
+});
+
+test('article headings group notes, escape answers and only link actual transcript times', () => {
+  const html = formatDistillation([
+    'The point.', '', 'Why it matters.', '## Topics', '### A topic', 'Some detail.', '### A list', '- One', '- Two',
+    '## Glossary', '### A term', 'Definition.', '## Also in the video',
+    '### Why?', '<img src=x>', '### How?', 'With care.', '## Chapters',
+    '### [01:02:03.400] <script>', 'Details.', '### [10:20] Unknown cue', 'More.',
+  ].join('\n'), [{ time: '01:02:03.400' }]);
+  assert.match(html, /<p>The point.<\/p><p>Why it matters.<\/p>/);
+  assert.match(html, /<h5>A topic<\/h5><p>Some detail\.<\/p><\/div>/);
+  assert.match(html, /<h5>A list<\/h5><ul><li>One/);
+  assert.match(html, /<h5>A term<\/h5><p>Definition/);
+  assert.match(html, /<details open><summary>Why/);
+  assert.match(html, /<details><summary>How/);
+  assert.doesNotMatch(html, /<(?:img|script)/);
+  assert.match(html, /data-seek="3723"/);
+  assert.equal(html.match(/data-seek/g).length, 1);
+  assert.match(html, /Unknown cue/);
+});
 
 test('renders replacement tokens in AI list continuations as literal text', () => {
   const continuation = "$` $& $' $$";
@@ -494,10 +554,10 @@ test('shows loading beside existing queue entries and clears it when feeds finis
   assert.match(list.innerHTML, /role="status"/);
   assert.match(list.innerHTML, /Saved video/);
   assert.match(reader.innerHTML, /Getting your reading queue ready/);
-  assert.doesNotMatch(reader.innerHTML, /Nothing open yet/);
+  assert.doesNotMatch(reader.innerHTML, /Three ways to read/);
   scope.videos = [];
   finishFeed([]);
   await loading;
   assert.doesNotMatch(list.innerHTML, /loading-spinner/);
-  assert.match(reader.innerHTML, /Nothing open yet/);
+  assert.match(reader.innerHTML, /Three ways to read/);
 });

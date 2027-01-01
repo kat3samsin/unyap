@@ -298,3 +298,11 @@ test('falls back to the channel video page when YouTube rejects or cannot serve 
     mock.mock.restore();
   }
 });
+
+test('opens a valid YouTube link for manual transcripts when the title is restricted', async t => {
+  const { send } = await readerFor(t);
+  t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 401 }));
+  const response = await send('/api/video?source=abcdefghijk');
+  assert.equal(response.status, 200);
+  assert.equal(JSON.parse(response.body).url, 'https://www.youtube.com/watch?v=abcdefghijk');
+});

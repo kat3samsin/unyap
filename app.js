@@ -7,9 +7,10 @@ let loadingFeeds = false;
 let selected;
 let activeFilter = 'all';
 let transcript = [];
-let transcriptRequest = 0;
+let transcriptRequest;
+let retryTimer;
 let transcriptState = 'idle';
-let transcriptError = '';
+let transcriptError;
 let focusCleanupRequest = 0;
 let focusCleanupState = { videoId: null, status: 'idle', error: '' };
 let videoStart = 0;
@@ -32,10 +33,14 @@ const rail = document.querySelector('#channel-rail');
 const channelPicker = document.querySelector('#channel-picker');
 const channelSearch = document.querySelector('#channel-search');
 const escape = value => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-function formatDistillation(value) {
+function formatDistillation(value, cues = []) {
+  const times = new Set(cues.filter(cue => cue.time).map(cue => timestampSeconds(cue.time)));
+  let section = '';
+  let itemEnd = '';
+  let itemCount = 0;
   let output = '';
   let listType = null;
-  let sectionOpen = false;
+  let sectionEnd = '';
   let fence = null;
   let quote = [];
   let paragraph = [];
@@ -45,7 +50,16 @@ function formatDistillation(value) {
   const closeParagraph = () => { if (paragraph.length) { output += `<p>${inline(paragraph.join(' '))}</p>`; paragraph = []; } };
   const closeQuote = () => { if (quote.length) { output += `<blockquote>${inline(quote.join(' '))}</blockquote>`; quote = []; } };
   const closeBlocks = () => { closeParagraph(); closeQuote(); closeList(); };
-  const closeCode = () => { output += `<pre class="code"><code>${escape(code.join('\n'))}</code></pre>`; code = []; fence = null; };
+  const closeCode = () => {
+    const steps = fence[2].toLowerCase() === 'flow' ? code.map(line => line.trim()).filter(Boolean) : [];
+    if (steps.length >= 2 && steps.length <= 5) {
+      output += `<div class="digest-flow"><ol aria-label="Flow diagram">${steps.map(step => `<li>${escape(step)}</li>`).join('')}</ol></div>`;
+    } else {
+      output += `<pre class="code"><code>${escape(code.join('\n'))}</code></pre>`;
+    }
+    code = [];
+    fence = null;
+  };
   const tableCells = line => {
     const cells = [];
     let cell = '';
@@ -65,11 +79,11 @@ function formatDistillation(value) {
     const line = rawLine.trim();
     const fenced = line.match(/^(`{3,}|~{3,})\s*([\w+-]*)\s*$/);
     if (fence) {
-      if (fenced && fenced[1][0] === fence[0] && fenced[1].length >= fence.length && !fenced[2]) closeCode();
+      if (fenced && fenced[1][0] === fence[1][0] && fenced[1].length >= fence[1].length && !fenced[2]) closeCode();
       else code.push(rawLine);
       continue;
     }
-    if (fenced) { closeBlocks(); fence = fenced[1]; code = []; continue; }
+    if (fenced) { closeBlocks(); fence = fenced; continue; }
     if (!line) { closeBlocks(); continue; }
     const headers = line.includes('|') ? tableCells(line) : [];
     const separators = tableCells((lines[index + 1] || '').trim());
@@ -92,9 +106,33 @@ function formatDistillation(value) {
     const blockquote = line.match(/^>\s?(.*)$/);
     if (heading) {
       closeBlocks();
-      if (sectionOpen) output += '</section>';
-      output += `<section class="distillation-section"><h4>${inline(heading[1])}</h4>`;
-      sectionOpen = true;
+      output += itemEnd;
+      itemEnd = '';
+      const title = heading[1];
+      if (section && /^###\s/.test(line)) {
+        itemCount++;
+        if (section === 'topics' || section === 'glossary' || section === 'notes') {
+          output += `<div class="digest-${section}-item"><h5>${inline(title)}</h5>`;
+          itemEnd = '</div>';
+        } else {
+          const chapter = section === 'chapters' && title.match(/^\[(\d{1,3}:[0-5]\d(?::[0-5]\d)?(?:\.\d+)?)\]\s+(.+)$/);
+          const seek = chapter && times.has(timestampSeconds(chapter[1])) ? timestampButton(chapter[1]) : '';
+          output += `<div class="digest-row">${seek}<details${itemCount === 1 ? ' open' : ''}><summary>${inline(chapter ? chapter[2] : title)}</summary>`;
+          itemEnd = '</details></div>';
+        }
+      } else {
+        output += sectionEnd;
+        section = /^##\s+(topics|glossary|other things to know|also in the video|chapters)$/i.exec(line)?.[1].toLowerCase() || '';
+        if (section === 'other things to know') section = 'notes';
+        itemCount = 0;
+        if (section === 'glossary' || section === 'notes') {
+          output += `<section class="distillation-section digest-row"><details><summary>${inline(title)}</summary><div class="digest-extras">`;
+          sectionEnd = '</div></details></section>';
+        } else {
+          output += `<section class="distillation-section"><h4>${inline(title)}</h4>`;
+          sectionEnd = '</section>';
+        }
+      }
     } else if (ordered || bullet) {
       closeParagraph();
       closeQuote();
@@ -115,7 +153,7 @@ function formatDistillation(value) {
   }
   if (fence) closeCode();
   closeBlocks();
-  return output + (sectionOpen ? '</section>' : '');
+  return output + itemEnd + sectionEnd;
 }
 const timestampSeconds = time => Math.floor(time.split(':').reduce((total, value) => total * 60 + Number(value), 0));
 const validVideoId = id => typeof id === 'string' && /^[\w-]{11}$/.test(id);
@@ -357,7 +395,7 @@ function render() {
         ? `added ${new Date(video.addedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
         : 'date unavailable';
     const thumbnail = `<img src="https://i.ytimg.com/vi/${encodeURIComponent(video.id)}/mqdefault.jpg" alt="" width="88" height="50" loading="lazy" />`;
-    const status = active
+    const status = active && !unread
       ? '<span class="entry-reading">reading</span>'
       : unread
         ? '<span class="entry-status is-unread" aria-hidden="true"></span><span class="visually-hidden">Unread. </span>'
@@ -515,7 +553,13 @@ function renderReader() {
       reader.innerHTML = `<div class="reader-empty reader-loading">${feedLoadingMarkup()}<h2>Getting your reading queue ready.</h2><p>Fetching the latest videos from your channels.</p><div class="loading-lines" aria-hidden="true"><span></span><span></span><span></span></div></div>`;
       return;
     }
-    reader.innerHTML = '<div class="reader-empty"><h2>Nothing open yet.</h2><p>Pick a video from your queue, or paste a YouTube link above to start reading.</p></div>';
+    reader.innerHTML = videos.length
+      ? '<div class="reader-empty"><h2>Nothing open yet.</h2><p>Choose a video from your reading queue.</p></div>'
+      : `<div class="reader-empty digest-copy"><h2>Three ways to read</h2>
+          <div class="digest-topics-item"><h3>Focus</h3><p>Read the full transcript in paragraphs. Tap a timestamp to play that part.</p></div>
+          <div class="digest-topics-item"><h3>Raw</h3><p>Check the original captions line by line.</p></div>
+          <div class="digest-topics-item"><h3>Distill</h3><p>Use your own AI key for the main takeaway and up to three key details.</p></div>
+        </div>`;
     return;
   }
   const saved = state('watchpaper-saved').has(selected.id);
@@ -656,23 +700,50 @@ async function seekDockedVideo(seconds) {
 function renderModeContent() {
   const target = document.querySelector('#reader-mode-content');
   if (!target || !selected) return;
-  const loading = transcriptState === 'loading';
-  const failed = transcriptState === 'error';
+  if (!localStorage.getItem('watchpaper-reader-font')) {
+    document.documentElement.dataset.readerFont = readerMode === 'distill' ? 'sans' : 'serif';
+  }
+  clearTimeout(retryTimer);
+  const top = target.scrollTop;
+  const saved = readerMode === 'distill' && distillations()[selected.id];
+  const previous = saved && target.querySelector('#digest-copy');
+  const offset = previous && previous.getBoundingClientRect().top;
+  const expanded = previous && [...previous.querySelectorAll('details')].map(item => item.open);
+  if (transcriptState === 'error' && !saved) target.innerHTML = '';
+  else renderModeBody(target, saved);
+  if (transcriptState === 'error') showCaptionError(target, saved);
+  if (transcriptState === 'pasted') {
+    target.insertAdjacentHTML('afterbegin', '<p class="mode-meta pasted-note">Using the transcript you pasted in this tab.</p>');
+  }
+  if (previous) {
+    target.querySelectorAll('#digest-copy details').forEach((item, index) => {
+      if (index < expanded.length) item.open = expanded[index];
+    });
+  }
+  target.scrollTop = top;
+  if (previous && offset < target.getBoundingClientRect().top) {
+    target.scrollTop += target.querySelector('#digest-copy').getBoundingClientRect().top - offset;
+  }
+}
+
+function renderModeBody(target, cachedSummary) {
+  const loading = transcriptState === 'loading' || transcriptState === 'retrying';
+  const loadingText = transcriptState === 'retrying' ? 'YouTube didn’t return captions. Trying once more…' : 'Fetching captions…';
   if (readerMode === 'distill') {
-    const cached = distillations()[selected.id];
+    const cached = cachedSummary;
     const digestCopy = cached
-      ? formatDistillation(cached.summary)
-      : failed
-        ? `<p>${escape(transcriptError || 'No transcript is available, so there is nothing to distill.')}</p>`
-        : '<p>Summary, insights, and action items — generated only when you ask.</p>';
-    const digestMeta = cached
-      ? `Distilled ${new Date(cached.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · stored in this browser.`
-      : loading
-        ? 'Fetching captions…'
+      ? formatDistillation(cached.summary, transcript)
+      : '<p>Get the main takeaway and up to three key details.</p>';
+    const minutes = cached ? Math.max(1, Math.ceil(cached.summary.trim().split(/\s+/).length / 220)) : 0;
+    const digestMeta = loading
+      ? loadingText
+      : cached
+        ? `Distilled ${new Date(cached.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · stored in this browser.`
         : 'Nothing is sent until you choose an AI action.';
-    target.innerHTML = `<section class="digest"><header class="block-head"><h3>Distillation</h3><button id="summarize-video" class="text-action" type="button"${transcript.length ? '' : ' disabled'}>${cached ? 'Distill again' : 'Distill with AI'}</button></header><div class="digest-copy" id="digest-copy">${digestCopy}</div><p class="mode-meta" role="status">${escape(digestMeta)}</p></section>`;
+    target.innerHTML = `<section class="digest"><header class="block-head"><h3>${cached ? `About ${minutes} min read` : 'Distill'}</h3><button id="summarize-video" class="text-action" type="button"${transcript.length ? '' : ' disabled'}>${cached ? 'Distill again' : 'Distill with AI'}</button></header><div class="digest-copy" id="digest-copy">${digestCopy}</div><p class="mode-meta" role="status">${escape(digestMeta)}</p></section>`;
     const distill = document.querySelector('#summarize-video');
     if (distill) distill.onclick = summarizeVideo;
+    target.querySelectorAll('[data-seek]').forEach(button => button.onclick = () => seekDockedVideo(Number(button.dataset.seek)));
     return;
   }
   if (readerMode === 'focus') {
@@ -692,12 +763,10 @@ function renderModeContent() {
         ? `<p class="mode-state is-error" role="status">${escape(cleaned ? `Could not refresh this cleanup. ${cleanup.error} Showing the current cleaned version.` : `${cleanup.error} Showing the local version.`)}</p>`
         : '';
     const body = loading
-      ? '<p class="mode-state" role="status">Fetching captions… the first load of a video can take a minute.</p>'
-      : failed
-        ? `<p class="mode-state is-error" role="status">${escape(transcriptError)}</p>`
-        : paragraphs.length
-          ? `<div class="focus-copy">${paragraphs.map(paragraph => `<p>${timestampButton(paragraph.time)}<span>${escape(paragraph.text)}</span></p>`).join('')}</div>`
-          : '<p class="mode-state">No transcript is available.</p>';
+      ? `<p class="mode-state" role="status">${loadingText}</p>`
+      : paragraphs.length
+        ? `<div class="focus-copy">${paragraphs.map(paragraph => `<p>${timestampButton(paragraph.time)}<span>${escape(paragraph.text)}</span></p>`).join('')}</div>`
+        : '<p class="mode-state">No transcript is available.</p>';
     const meta = cleaned
       ? `AI-cleaned ${new Date(cleaned.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · ${cleaned.stored === false ? 'available until reload; this browser could not store it.' : 'stored in this browser.'}`
       : 'AI cleanup changes punctuation, capitalisation, and paragraph breaks only.';
@@ -712,36 +781,50 @@ function renderModeContent() {
     return `<p${timestamp ? '' : ' class="has-no-time"'}>${timestamp}<span>${escape(line.content)}</span></p>`;
   }).join('');
   const body = loading
-    ? '<p class="mode-state" role="status">Fetching captions… the first load of a video can take a minute.</p>'
-    : failed
-      ? `<p class="mode-state is-error" role="status">${escape(transcriptError)}</p>`
-      : rows || '<p class="mode-state">No transcript is available.</p>';
+    ? `<p class="mode-state" role="status">${loadingText}</p>`
+    : rows || '<p class="mode-state">No transcript is available.</p>';
   const hasTimestamps = transcript.some(line => typeof line.time === 'string' && line.time);
   target.innerHTML = `<section class="raw-mode"><header class="block-head"><h3>Raw transcript</h3><span class="mode-meta">${transcript.length ? `${transcript.length} lines · ${hasTimestamps ? 'timestamps jump the video' : 'source transcript'}` : ''}</span></header><div class="transcript">${body}</div></section>`;
   target.querySelectorAll('[data-seek]').forEach(button => button.onclick = () => seekDockedVideo(Number(button.dataset.seek)));
 }
 
-function renderTranscript() {
-  renderModeContent();
+function showCaptionError(target, saved) {
+  const { error, retryAt = 0 } = transcriptError;
+  const url = 'https://www.youtube.com/watch?v=' + encodeURIComponent(selected.id);
+  target.insertAdjacentHTML('afterbegin', `<div class="caption-error">
+    <p role="status">${escape(error)}${saved ? ' You can still read the saved summary.' : ''}</p>
+    <div class="caption-actions">
+      <button class="chip chip-primary" id="paste-transcript" type="button">Paste transcript</button>
+      <button class="chip" id="retry-captions" type="button">Try again</button>
+      <a href="${url}" target="_blank" rel="noopener noreferrer">Open YouTube ↗</a>
+    </div>
+  </div>`);
+  const retry = target.querySelector('#retry-captions');
+  function tick() {
+    const seconds = Math.ceil((retryAt - Date.now()) / 1000);
+    retry.disabled = seconds > 0;
+    retry.textContent = seconds > 0 ? `Try again in ${seconds}s` : 'Try again';
+    if (seconds > 0 && retry.isConnected) retryTimer = setTimeout(tick, 1000);
+  }
+  tick();
+  retry.onclick = loadTranscript;
+  target.querySelector('#paste-transcript').onclick = () => pasteDialog.showModal();
 }
 
 function selectVideo(id, scroll = true) {
   const mobile = matchMedia('(max-width: 59.999rem)').matches;
   if (mobile) document.querySelector('#queue-drawer').open = false;
   if (selected?.id === id) {
-    if (transcriptState === 'error') loadTranscript();
+    if (transcriptState === 'error' && !(transcriptError.retryAt > Date.now())) loadTranscript();
     if (mobile && scroll) reader.scrollIntoView({ behavior: 'auto', block: 'start' });
     return;
   }
   selected = videos.find(video => video.id === id);
   transcript = [];
   transcriptState = 'idle';
-  transcriptError = '';
+  transcriptError = null;
   resetFocusCleanupState();
   videoStart = lastVideoPosition(id);
-  const read = state('watchpaper-read');
-  read.add(id);
-  saveState('watchpaper-read', read);
   render();
   renderReader();
   reader.scrollTop = 0;
@@ -786,7 +869,7 @@ function showUndo(message, undo) {
 function removeVideo() {
   const video = selected;
   const wasDirect = directVideos.some(entry => entry.id === video.id);
-  transcriptRequest += 1;
+  transcriptRequest?.abort();
   directVideos = directVideos.filter(entry => entry.id !== video.id);
   saveDirectVideos();
   const hidden = state('watchpaper-hidden');
@@ -795,7 +878,7 @@ function removeVideo() {
   selected = undefined;
   transcript = [];
   transcriptState = 'idle';
-  transcriptError = '';
+  transcriptError = null;
   resetFocusCleanupState();
   videoStart = 0;
   composeVideos();
@@ -813,7 +896,6 @@ function removeVideo() {
 }
 
 function removeChannel(channel) {
-  transcriptRequest += 1;
   channels = channels.filter(entry => entry !== channel);
   channelVideos = channelVideos.filter(video => video.channelId !== channel.channelId);
   composeVideos();
@@ -821,10 +903,11 @@ function removeChannel(channel) {
   localStorage.removeItem('watchpaper-channel');
   if (activeChannel === channelKey(channel)) activeChannel = 'all';
   if (selected && !videos.some(video => video.id === selected.id)) {
+    transcriptRequest?.abort();
     selected = undefined;
     transcript = [];
     transcriptState = 'idle';
-    transcriptError = '';
+    transcriptError = null;
     resetFocusCleanupState();
     videoStart = 0;
   }
@@ -850,26 +933,58 @@ async function loadMoreVideos(channel) {
   render();
 }
 
-async function loadTranscript() {
-  const request = ++transcriptRequest;
-  transcriptState = 'loading';
-  transcriptError = '';
-  renderTranscript();
-  try {
-    const response = await fetch(`/api/transcript?videoId=${selected.id}`);
-    const payload = await response.json();
-    if (request !== transcriptRequest) return;
-    if (!response.ok) throw new Error(payload.error);
-    transcript = payload.lines;
-    transcriptState = 'ready';
-    renderTranscript();
-  } catch (error) {
-    if (request !== transcriptRequest) return;
-    transcript = [];
-    transcriptState = 'error';
-    transcriptError = error.message;
-    renderTranscript();
+const captionSource = createCaptionSource(sessionStorage);
+const pasteDialog = document.querySelector('#paste-dialog');
+const pasteText = document.querySelector('#paste-text');
+pasteText.oninput = () => pasteText.setCustomValidity('');
+pasteDialog.onclose = () => {
+  pasteText.value = '';
+  pasteText.setCustomValidity('');
+};
+pasteDialog.querySelector('form').onsubmit = event => {
+  if (event.submitter?.value === 'cancel') return;
+  event.preventDefault();
+  const result = captionSource.paste(selected.id, pasteText.value);
+  if (!result) {
+    pasteText.setCustomValidity('Paste some transcript text, not just timestamps.');
+    pasteText.reportValidity();
+    return;
   }
+  pasteDialog.close();
+  showTranscript(result);
+  document.querySelector('#reader-mode-content').focus({ preventScroll: true });
+};
+
+function showTranscript(result) {
+  transcript = result.lines || [];
+  transcriptError = result.error ? result : null;
+  transcriptState = result.error ? 'error' : result.pasted ? 'pasted' : 'ready';
+  if (transcript.length) {
+    const read = state('watchpaper-read');
+    read.add(selected.id);
+    try { saveState('watchpaper-read', read); } catch {}
+    render();
+  }
+  renderModeContent();
+}
+
+async function loadTranscript() {
+  transcriptRequest?.abort();
+  transcriptRequest = new AbortController();
+  const { signal } = transcriptRequest;
+  transcriptState = 'loading';
+  transcriptError = null;
+  renderModeContent();
+  let result;
+  try {
+    result = await captionSource.load(selected.id, signal, () => {
+      transcriptState = 'retrying';
+      renderModeContent();
+    });
+  } catch {
+    result = { error: 'Could not load captions. Try again.' };
+  }
+  if (!signal.aborted) showTranscript(result);
 }
 
 const summaryDialog = document.querySelector('#summary-dialog');

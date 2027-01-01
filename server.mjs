@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { execFile } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { videoFor, resolveChannel, feedVideos, validVideo } from './youtube.mjs';
+import { CaptionError, videoFor, resolveChannel, feedVideos, validVideo } from './youtube.mjs';
 export { channelUrl } from './youtube.mjs';
 import { generateWithKey, summarize, cleanTranscript } from './reader-ai.mjs';
 import { staticFileFor } from './static-files.mjs';
@@ -21,7 +21,7 @@ const ytDlp = join(root, '.venv/bin/yt-dlp');
 const ytDlpOptions = { timeout: 120000, maxBuffer: 2_000_000 };
 const ytDlpArgs = ['--ignore-config', '--no-playlist', '--js-runtimes', `node:${process.execPath}`];
 const channelPageSize = 10;
-const mime = { '.svg':'image/svg+xml', '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.json':'application/json' };
+const mime = { '.woff2':'font/woff2', '.svg':'image/svg+xml', '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.json':'application/json' };
 const send = (res, status, body, type='application/json', headers={}) => { res.writeHead(status, { 'content-type': type, ...headers }); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
 const privateNoStore = { 'cache-control': 'private, no-store, max-age=0', pragma: 'no-cache' };
 const readJson = async req => {
@@ -69,7 +69,7 @@ export async function videosFor(source, offset = 0, { execFileImpl = exec } = {}
   }
   return feedVideos(xml, channelId, channelPageSize);
 }
-export async function transcript(videoId, { cacheDirectory = cache, execFileImpl = exec } = {}) {
+export async function transcript(videoId, { cacheDirectory = cache, execFileImpl = exec, signal } = {}) {
   if (!validVideo(videoId)) throw new Error('Invalid video ID.');
   await mkdir(cacheDirectory, { recursive: true });
   const cachedTranscript = async () => {
@@ -93,21 +93,23 @@ export async function transcript(videoId, { cacheDirectory = cache, execFileImpl
   for (const captionArgs of captionAttempts) {
     let downloadError;
     try {
-      await execFileImpl(ytDlp, [...ytDlpArgs, '--skip-download', ...captionArgs, '--sub-format', 'vtt', '--output', join(cacheDirectory, '%(id)s.%(ext)s'), `https://www.youtube.com/watch?v=${videoId}`], ytDlpOptions);
+      await execFileImpl(ytDlp, [...ytDlpArgs, '--skip-download', ...captionArgs, '--sub-format', 'vtt', '--output', join(cacheDirectory, '%(id)s.%(ext)s'), `https://www.youtube.com/watch?v=${videoId}`], { ...ytDlpOptions, signal });
     } catch (error) {
+      signal?.throwIfAborted();
       downloadError = error;
     }
     // One subtitle variant can fail after another has been saved successfully.
     const downloaded = await cachedTranscript();
     if (downloaded) return downloaded;
     if (downloadError) {
-      if (/HTTP Error 429|Too Many Requests/i.test(`${downloadError.stderr || ''}\n${downloadError.message}`)) {
-        throw new Error('YouTube is temporarily limiting caption downloads. Try again later.');
-      }
-      throw new Error('Could not download captions from YouTube. Try again later.');
+      const reason = `${downloadError.stderr || ''}\n${downloadError.message}`;
+      if (/HTTP Error 429|Too Many Requests|rate.limit/i.test(reason)) throw new CaptionError(429);
+      if (/private video|sign in|members.only|age.restricted|not available in your country|HTTP Error 403/i.test(reason)) throw new CaptionError(403);
+      if (/timed? out|connection (?:reset|refused)|network is unreachable|name resolution|ENOTFOUND/i.test(reason)) throw new CaptionError(502);
+      throw new CaptionError(503);
     }
   }
-  throw new Error('No English captions are available for this video.');
+  throw new CaptionError(404);
 }
 
 const aiProviders = new Set(['openai', 'anthropic', 'codex', 'claude-session', 'chatgpt']);
@@ -193,14 +195,14 @@ export function createReaderServer({ chatgpt = chatgptConnection } = {}) {
     const aiAction = ['/api/summarize', '/api/focus-cleanup'].includes(url.pathname);
     const chatgptAction = ['/api/chatgpt/sign-in', '/api/chatgpt/cancel', '/api/chatgpt/disconnect'].includes(url.pathname);
     if (req.method !== (aiAction || chatgptAction ? 'POST' : 'GET')) return send(res, 405, { error: 'Method not allowed.' }, 'application/json', { allow: aiAction || chatgptAction ? 'POST' : 'GET' });
-    if (aiAction || url.pathname === '/api/chatgpt/sign-in') {
+    if (aiAction || url.pathname === '/api/chatgpt/sign-in' || url.pathname === '/api/transcript') {
       cancellation = new AbortController();
       req.once('aborted', cancel);
       res.once('close', cancel);
     }
     if (url.pathname.startsWith('/api/')) {
       for (const [name, value] of Object.entries(privateNoStore)) res.setHeader(name, value);
-      if (activeRequests >= 4) return send(res, 429, { error: 'The reader is busy. Try again shortly.' });
+      if (activeRequests >= 4) return send(res, 429, { error: 'The reader is busy. Try again shortly.', reason: 'busy' });
       activeRequests++;
       counted = true;
     }
@@ -218,7 +220,7 @@ export function createReaderServer({ chatgpt = chatgptConnection } = {}) {
     }
     if (url.pathname === '/api/transcript') {
       const videoId = url.searchParams.get('videoId') || '';
-      return send(res, 200, { lines: await transcript(videoId) });
+      return send(res, 200, { lines: await transcript(videoId, { signal: cancellation.signal }) });
     }
     if (url.pathname === '/api/summarize' && req.method === 'POST') {
       return send(res, 200, { summary: await summarize(await readJson(req), cancellation.signal, generateText) });
@@ -229,9 +231,12 @@ export function createReaderServer({ chatgpt = chatgptConnection } = {}) {
     const staticFile = staticFileFor(url.pathname);
     if (!staticFile) return send(res, 404, 'Not found', 'text/plain');
     const path = join(root, staticFile);
-    const data = await readFile(path); send(res, 200, data.toString(), mime[extname(path)] || 'application/octet-stream');
+    const data = await readFile(path);
+    res.writeHead(200, { 'content-type': mime[extname(path)] || 'application/octet-stream' });
+    res.end(data);
   } catch (error) {
     if (res.destroyed) return;
+    if (error instanceof CaptionError) return send(res, error.status, error.payload, 'application/json', error.headers);
     const message = error instanceof TypeError || error instanceof SyntaxError || error.code || error.stderr
       ? 'The request could not be completed. Check the link or settings and try again.'
       : error.message;
@@ -247,10 +252,10 @@ export function createReaderServer({ chatgpt = chatgptConnection } = {}) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const [major, minor] = process.versions.node.split('.').map(Number);
   if (major !== 24 || minor < 21) {
-    console.error('VidReader requires Node.js 24.21.0 or a newer Node.js 24 release. Run nvm use before starting.');
+    console.error('Unyap requires Node.js 24.21.0 or a newer Node.js 24 release. Run nvm use before starting.');
     process.exitCode = 1;
   } else {
     const host = '127.0.0.1';
-    createReaderServer().listen(4173, host, () => console.log(`VidReader is running at http://${host}:4173`));
+    createReaderServer().listen(4173, host, () => console.log(`Unyap is running at http://${host}:4173`));
   }
 }

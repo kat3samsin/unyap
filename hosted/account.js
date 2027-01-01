@@ -30,6 +30,7 @@ const scoped = storage => ({
 });
 const sessionStorage = scoped(window.sessionStorage);
 const localStorage = signedIn ? scoped(window.localStorage) : sessionStorage;
+const captionSource = createCaptionSource(sessionStorage, () => lifetime.signal);
 const apiKeys = new Map();
 const keyStorage = {
   getItem: key => apiKeys.get(key) ?? null,
@@ -48,7 +49,7 @@ window.addEventListener('pagehide', clearKeys);
 function clearSession({ keepReader = false } = {}) {
   if (lifetime.signal.aborted) return;
   clearKeys();
-  sessionStorage.removeItem('vidreader-last-transcript');
+  captionSource.clear();
   lifetime.abort();
   settings.close();
   if (keepReader) lifetime = new AbortController();
@@ -112,20 +113,3 @@ if (signedIn) {
 window.addEventListener('pageshow', event => {
   if (event.persisted) location.reload();
 });
-
-// A reload can hit a temporary YouTube block after the same video just loaded.
-async function hostedTranscript(videoId) {
-  const key = 'vidreader-last-transcript';
-  try {
-    const cached = JSON.parse(sessionStorage.getItem(key));
-    if (cached?.videoId === videoId) return cached.lines;
-  } catch {}
-  const { signal } = lifetime;
-  const response = await fetch('/api/transcript?videoId=' + encodeURIComponent(videoId), { signal });
-  if (response.status === 403) throw new Error('Could not access captions. Reload the reader and try again.');
-  const payload = await response.json();
-  signal.throwIfAborted();
-  if (!response.ok) throw new Error(payload.error);
-  try { sessionStorage.setItem(key, JSON.stringify({ videoId, lines: payload.lines })); } catch {}
-  return payload.lines;
-}

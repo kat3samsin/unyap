@@ -2,6 +2,22 @@ const decode = value => value.replaceAll('&amp;', '&').replaceAll('&quot;', '"')
 const text = (xml, tag) => decode(xml.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`))?.[1]?.replace(/<!\\[CDATA\\[|\\]\\]>/g, '').trim() || '');
 export const validVideo = value => /^[\w-]{11}$/.test(value);
 
+export class CaptionError extends Error {
+  constructor(status, retryAfter = 60) {
+    super({
+      403: 'YouTube restricted access to this video. Open it on YouTube to check access.',
+      404: 'No English captions are available for this video.',
+      429: 'YouTube is temporarily limiting caption downloads. Try again later.',
+      502: 'Could not connect to YouTube. Check your connection and try again.',
+      503: 'Could not download captions from YouTube. Try again later.',
+    }[status]);
+    this.status = status;
+    this.payload = { error: this.message };
+    if (status === 403) this.payload.reason = 'restricted';
+    this.headers = status === 429 ? { 'retry-after': String(retryAfter) } : {};
+  }
+}
+
 function videoIdFromSource(source) {
   const input = source.trim();
   if (validVideo(input)) return input;
@@ -29,6 +45,10 @@ export async function videoFor(source) {
   const id = videoIdFromSource(source);
   const url = `https://www.youtube.com/watch?v=${id}`;
   const response = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`, { redirect: 'error', signal: AbortSignal.timeout(15000) });
+  // Keep the reader and paste option available when YouTube withholds the title.
+  if (response.status === 401 || response.status === 403) {
+    return { id, title: `YouTube video · ${id}`, channel: 'YouTube', published: null, url };
+  }
   if (!response.ok) throw new Error('Could not read that video. Check that it is public and try again.');
   const metadata = await response.json();
   return { id, title: metadata.title, channel: metadata.author_name, published: null, url };

@@ -1,8 +1,8 @@
-# VidReader
+# Unyap
 
 A personal, caption-first video reader. Paste a public YouTube link to read its English captions, follow channels, or choose an AI provider for a distillation. Captions are cached locally. Focus mode keeps the full transcript and can validate an optional AI punctuation pass against the original words.
 
-![VidReader showing the reading queue, AI distillation controls, and YouTube video player.](docs/vidreader.png)
+![Unyap showing the reading queue and a sample Distill article.](docs/vidreader.png)
 
 Video size is remembered in this browser, and playback position is saved separately for each video. Reopening a video restores its last position without autoplaying; finishing it clears that position.
 
@@ -21,13 +21,21 @@ npm start
 
 Open http://127.0.0.1:4173. `yt-dlp` and its Python dependencies are pinned with hashes in `requirements.txt`. Node supplies its JavaScript runtime.
 
+## When captions fail
+
+Unyap retries a temporary YouTube error once. If YouTube limits requests, wait for the countdown before you try again. You can still play the video, open it on YouTube or read a saved summary.
+
+Choose **Paste transcript** to use your own text. You can include timestamps like `1:23` on a separate line or before the words. Select **Use transcript** to read it. Unyap marks the video as read only after it has text. Choose an AI action to send the text to your provider.
+
+Each tab keeps up to eight recent transcripts, including pasted text, as space allows. The local server also keeps downloaded captions on disk. Pasted text stays out of that disk cache.
+
 ## Import YouTube subscriptions
 
-Use the **+** button beside **Read video**, then choose **Subscriptions CSV**. Export YouTube subscriptions from [Google Takeout](https://takeout.google.com/settings/takeout/custom/youtube), unzip the archive, and select `subscriptions.csv`. VidReader previews the channel count and skips channels you already follow. Choose **Import subscriptions** to save them in this browser and load their videos. Large imports fetch one channel at a time.
+Use the **+** button beside **Read video**, then choose **Subscriptions CSV**. Export YouTube subscriptions from [Google Takeout](https://takeout.google.com/settings/takeout/custom/youtube), unzip the archive, and select `subscriptions.csv`. Unyap previews the channel count and skips channels you already follow. Choose **Import subscriptions** to save them in this browser and load their videos. Large imports fetch one channel at a time.
 
 ## Local access
 
-VidReader runs on `127.0.0.1:4173` without a login. It accepts connections from the local machine and rejects network clients. Keep it local because its optional integrations use the server owner's credentials. Host and origin checks remain enabled.
+Unyap runs on `127.0.0.1:4173` without a login. It accepts connections from the local machine and rejects network clients. Keep it local because its optional integrations use the server owner's credentials. Host and origin checks remain enabled.
 
 ## Optional AI
 

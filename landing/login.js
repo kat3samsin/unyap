@@ -3,7 +3,7 @@ import { space } from '/__spacefast/client.js';
 const login = document.querySelector('#login');
 const session = await space.access.getSession();
 if (session.state === 'authenticated') {
-  document.querySelector('#open-reader').textContent = 'Open VidReader →';
+  document.querySelector('#open-reader').textContent = 'Open Unyap →';
   document.querySelector('#queue-note').textContent = 'Your queue is saved in this browser.';
   login.href = '#how-it-works';
   login.textContent = 'Take a look ↓';

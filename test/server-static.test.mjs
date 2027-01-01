@@ -13,15 +13,18 @@ test('serves only the reader assets', async t => {
   const { port } = server.address();
   const origin = `http://127.0.0.1:${port}`;
 
-  for (const path of ['/', '/index.html', '/app.js', '/reader.css', '/tokens.css', '/favicon.svg']) {
+  for (const path of ['/', '/index.html', '/app.js', '/caption-source.js', '/reader.css', '/tokens.css', '/favicon.svg']) {
     assert.equal((await fetch(`${origin}${path}`)).status, 200, path);
   }
+  const font = await fetch(`${origin}/bricolage-bold.woff2`);
+  assert.equal(font.headers.get('content-type'), 'font/woff2');
+  assert.deepEqual(Buffer.from(await font.arrayBuffer()), await readFile(new URL('../landing/bricolage-bold.woff2', import.meta.url)));
   for (const path of ['/server.mjs', '/request-security.mjs', '/.env.local', '/.cache/private.vtt', '/.DS_Store', '/../server.mjs']) {
     assert.equal((await fetch(`${origin}${path}`)).status, 404, path);
   }
 });
 
-test('serves the VidReader product name', async t => {
+test('serves the Unyap product name', async t => {
   const server = createReaderServer();
   await new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -31,9 +34,9 @@ test('serves the VidReader product name', async t => {
   const { port } = server.address();
   const html = await fetch(`http://127.0.0.1:${port}/`).then(response => response.text());
 
-  assert.match(html, /<title>VidReader<\/title>/);
-  assert.match(html, /aria-label="VidReader home"/);
-  assert.match(html, />VidReader<\/span>/);
+  assert.match(html, /<title>Unyap<\/title>/);
+  assert.match(html, /aria-label="Unyap home"/);
+  assert.match(html, />Unyap<\/span>/);
 });
 
 test('defaults new readers to Focus without overriding a saved mode', async () => {

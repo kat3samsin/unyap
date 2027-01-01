@@ -1,6 +1,6 @@
 # Security
 
-VidReader is intended for one person on localhost. The public source runs without an app login and does not provide multi-user hosting.
+Unyap is intended for one person on localhost. The public source runs without an app login and does not provide multi-user hosting.
 
 ## Access and data
 

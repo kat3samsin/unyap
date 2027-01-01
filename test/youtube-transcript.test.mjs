@@ -141,3 +141,17 @@ test('waits before requesting one English translation when native English tracks
   assert.equal(downloads, 3);
   assert.deepEqual(lines, expected);
 });
+
+test('distinguishes restricted videos and connection failures without exposing download diagnostics', async t => {
+  const cacheDirectory = await cacheFor(t);
+  for (const [stderr, status] of [['Private video. Sign in to watch.', 403], ['Connection reset by peer', 502]]) {
+    await assert.rejects(transcript(videoId, {
+      cacheDirectory,
+      execFileImpl: async () => { throw Object.assign(new Error('/private/yt-dlp'), { stderr }); },
+    }), error => {
+      assert.equal(error.status, status);
+      assert.doesNotMatch(JSON.stringify(error.payload), /yt-dlp|Connection reset/);
+      return true;
+    });
+  }
+});

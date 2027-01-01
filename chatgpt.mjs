@@ -76,7 +76,7 @@ export const chatgptConnection = createChatGPTConnection({
 });
 async function runtime() {
   client ??= createChatGPT({
-    appName: 'VidReader', appId: 'vidreader', redirectPort: 0, sendHostId: true,
+    appName: 'Unyap', appId: 'vidreader', redirectPort: 0, sendHostId: true,
     credentialEncryption: credentialEncryption(async () => {
       const { AsyncEntry } = await import('@napi-rs/keyring');
       return new AsyncEntry('VidReader', 'chatgpt-encryption-key', { linux: { store: 'secret-service' } });
