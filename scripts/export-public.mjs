@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 const root = fileURLToPath(new URL('../', import.meta.url));
 // Explicit files prevent caches, credentials, logs and local tools entering a release.
 const files = [
-  '.gitignore', '.nvmrc', 'README.md', 'SECURITY.md', 'docs/vidreader.png',
+  '.gitignore', '.nvmrc', 'README.md', 'SECURITY.md', 'docs/unyap.png',
   'package.json', 'package-lock.json', 'requirements.in', 'requirements.txt',
   'server.mjs', 'chatgpt.mjs', 'request-security.mjs', 'static-files.mjs',
   'reader-ai.mjs', 'youtube.mjs', 'focus-cleanup.mjs', 'vtt.mjs', 'app.js', 'caption-source.js', 'preferences-init.js',

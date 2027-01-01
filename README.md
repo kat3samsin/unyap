@@ -6,7 +6,7 @@ Paste a public YouTube link to read its English captions. Follow channels, save 
 
 [Try Unyap](https://unyap.space.fast/reader/) · [Run locally](#run-locally)
 
-![Unyap showing the reading queue and a sample Distill article.](docs/vidreader.png)
+![Unyap showing the reading queue and a sample Distill article.](docs/unyap.png)
 
 - **Focus** groups the full transcript into paragraphs.
 - **Raw** shows the original captions line by line.
