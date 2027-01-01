@@ -1,16 +1,26 @@
 # Unyap
 
-A personal, caption-first video reader. Paste a public YouTube link to read its English captions, follow channels, or choose an AI provider for a distillation. Captions are cached locally. Focus mode keeps the full transcript and can validate an optional AI punctuation pass against the original words.
+**Less yap. More reading.**
+
+Paste a public YouTube link to read the transcript. Follow channels, save videos for later, or jump to a moment by selecting a timestamp.
+
+[Try Unyap](https://unyap.space.fast/reader/) · [Run locally](#run-locally)
 
 ![Unyap showing the reading queue and a sample Distill article.](docs/vidreader.png)
 
-Video size is remembered in this browser, and playback position is saved separately for each video. Reopening a video restores its last position without autoplaying; finishing it clears that position.
+- **Focus** groups the full transcript into paragraphs.
+- **Raw** shows the original captions line by line.
+- **Distill** uses your AI provider to explain the main idea and the details behind it.
+
+You can read captions without an account or an API key. Unyap remembers your video size and where you stopped watching each video in this browser.
 
 ## Run locally
 
-Install Node.js 24.21.0 or a newer Node.js 24 release, a current Python 3.11 or newer patch release, and a Python virtual environment. The server refuses unsupported Node versions:
+Unyap requires Python 3.11 or later and Node.js 24.21.0 or a newer Node.js 24 release. These commands use Git and [nvm](https://github.com/nvm-sh/nvm).
 
 ```sh
+git clone https://github.com/kat3samsin/unyap.git
+cd unyap
 nvm install
 python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip setuptools

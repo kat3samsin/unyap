@@ -34,7 +34,7 @@ test('serves the Unyap product name', async t => {
   const { port } = server.address();
   const html = await fetch(`http://127.0.0.1:${port}/`).then(response => response.text());
 
-  assert.match(html, /<title>Unyap<\/title>/);
+  assert.match(html, /<title>Unyap · Less yap\. More reading\.<\/title>/);
   assert.match(html, /aria-label="Unyap home"/);
   assert.match(html, />Unyap<\/span>/);
 });
