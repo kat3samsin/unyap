@@ -1,6 +1,6 @@
 # Security
 
-Unyap is intended for one person on localhost. The public source runs without an app login and does not provide multi-user hosting.
+Unyap’s local server is intended for one person on localhost. It runs without an app login and does not support multiple users.
 
 ## Access and data
 
@@ -14,7 +14,7 @@ Unyap is intended for one person on localhost. The public source runs without an
 - Disconnecting an AI request cancels its outgoing request and stops later cleanup chunks or retries. A provider may still charge for work it received before cancellation.
 - Response policy blocks inline scripts, framing, object embeds and unrestricted script/network origins. AI-generated text is escaped before rendering.
 
-Public hosting would require a separate design for HTTPS, individual authentication, authorization, secrets, quotas and data isolation. These are not implemented here.
+The local server lacks the HTTPS, individual authentication, authorization, secrets management, quotas and data isolation needed for public hosting.
 
 ## Dependencies
 

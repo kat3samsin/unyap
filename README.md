@@ -12,7 +12,7 @@ Paste a public YouTube link to read the transcript. Follow channels, save videos
 - **Raw** shows the original captions line by line.
 - **Distill** uses your AI provider to explain the main idea and the details behind it.
 
-You can read captions without an account or an API key. Unyap remembers your video size and where you stopped watching each video in this browser.
+You can read captions without an account or an API key. For guests, the hosted app saves your queue, video size and playback position for each video in this tab only. If you run Unyap locally or sign in with Spacefast, Unyap remembers them in this browser across visits.
 
 ## Run locally
 
@@ -48,6 +48,12 @@ Use the **+** button beside **Read video**, then choose **Subscriptions CSV**. E
 Unyap runs on `127.0.0.1:4173` without a login. It accepts connections from the local machine and rejects network clients. Keep it local because its optional integrations use the server owner's credentials. Host and origin checks remain enabled.
 
 ## Optional AI
+
+### Hosted app
+
+When you choose an AI action, your browser sends your API key and transcript directly to OpenAI or Anthropic. Unyap keeps your key only in memory until you sign out, refresh or close the page. Scripts on the page, including Spacefast’s, can access your key.
+
+### Local app
 
 Open **Settings → AI**, choose **My ChatGPT account**, then select **Continue with ChatGPT**. Complete sign-in and allow plan usage in your browser. Eligible accounts can use their ChatGPT plan without an API key. Available models load after connection. **Disconnect ChatGPT** signs out of this app; **Manage usage** opens your ChatGPT usage settings.
 
